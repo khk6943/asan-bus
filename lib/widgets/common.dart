@@ -37,21 +37,53 @@ class RouteNoBadge extends StatelessWidget {
   }
 }
 
+/// 도시 배지. 아산은 초록, 천안은 주황.
 class CityChip extends StatelessWidget {
   final String label;
   const CityChip(this.label, {super.key});
 
+  static Color colorOf(String label) {
+    if (label == City.asan.name) return const Color(0xFF2E7D32);
+    if (label == City.cheonan.name) return const Color(0xFFEF6C00);
+    return Colors.blueGrey;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final c = colorOf(label);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: BoxDecoration(
-        color: cs.secondaryContainer,
+        color: c.withValues(alpha: 0.1),
+        border: Border.all(color: c.withValues(alpha: 0.6)),
         borderRadius: BorderRadius.circular(4),
       ),
-      child: Text(label, style: TextStyle(fontSize: 11, color: cs.onSecondaryContainer)),
+      child: Text(label, style: TextStyle(fontSize: 11, color: c, fontWeight: FontWeight.w600)),
     );
+  }
+}
+
+/// 정류장 도시 배지 + 정류장 번호 + 다른 이름
+class StopCityLine extends StatelessWidget {
+  final MergedStop stop;
+  const StopCityLine(this.stop, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final cities = stop.members.map((m) => City.nameOf(m.cityCode)).toSet().toList()
+      ..sort((a, b) => a == City.asan.name ? -1 : (b == City.asan.name ? 1 : 0));
+    final extra = [
+      if (stop.nodeNoLabel.isNotEmpty) stop.nodeNoLabel,
+      if (stop.otherNames.isNotEmpty) '(${stop.otherNames.join(', ')})',
+    ].join(' · ');
+    return Row(children: [
+      for (final c in cities) ...[CityChip(c), const SizedBox(width: 4)],
+      if (extra.isNotEmpty)
+        Expanded(
+          child: Text(extra,
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        ),
+    ]);
   }
 }
 

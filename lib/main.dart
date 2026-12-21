@@ -111,9 +111,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   @override
   Widget build(BuildContext context) {
     final pages = [
-      FavoritesScreen(api: _api, onGoSearch: () => _tabs.animateTo(1)),
-      SearchScreen(api: _api),
+      FavoritesScreen(api: _api),
       NearbyScreen(api: _api),
+      NearbyScreen(api: _api, mapOnly: true),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -125,13 +125,22 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         actions: [
           IconButton(tooltip: '설정', icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
         ],
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: const [
-            Tab(icon: Icon(Icons.star_rounded, size: 20), text: '즐겨찾기', iconMargin: EdgeInsets.only(bottom: 2)),
-            Tab(icon: Icon(Icons.search, size: 20), text: '검색', iconMargin: EdgeInsets.only(bottom: 2)),
-            Tab(icon: Icon(Icons.near_me, size: 20), text: '내 주변', iconMargin: EdgeInsets.only(bottom: 2)),
-          ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(52 + 46),
+          child: Column(children: [
+            SearchBarButton(api: _api),
+            TabBar(
+              controller: _tabs,
+              tabs: const [
+                Tab(height: 46, child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.star_rounded, size: 18), SizedBox(width: 4), Text('즐겨찾기')])),
+                Tab(height: 46, child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.near_me, size: 18), SizedBox(width: 4), Text('내 주변')])),
+                Tab(height: 46, child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.map, size: 18), SizedBox(width: 4), Text('지도')])),
+              ],
+            ),
+          ]),
         ),
       ),
       body: Column(children: [

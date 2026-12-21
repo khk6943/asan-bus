@@ -13,8 +13,7 @@ import 'stop_screen.dart';
 /// 첫 화면: 즐겨찾기 정류장의 도착 정보를 바로 보여준다.
 class FavoritesScreen extends StatefulWidget {
   final TagoClient api;
-  final VoidCallback? onGoSearch;
-  const FavoritesScreen({required this.api, this.onGoSearch, super.key});
+  const FavoritesScreen({required this.api, super.key});
 
   @override
   State<FavoritesScreen> createState() => _FavoritesScreenState();
@@ -79,7 +78,8 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
             const SizedBox(height: 16),
             FilledButton.icon(
-              onPressed: widget.onGoSearch,
+              onPressed: () => Navigator.push(
+                  context, MaterialPageRoute(builder: (_) => SearchScreen(api: widget.api))),
               icon: const Icon(Icons.search),
               label: const Text('정류장 찾기'),
             ),
@@ -176,7 +176,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
               tileColor: Colors.transparent,
               leading: const Icon(Icons.signpost_rounded, color: Color(0xFFFFB300)),
               title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text(stopSubtitle(s), style: const TextStyle(fontSize: 12)),
+              subtitle: Padding(padding: const EdgeInsets.only(top: 4), child: StopCityLine(s)),
               trailing: const Icon(Icons.chevron_right),
             ),
             body,

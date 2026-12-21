@@ -1,35 +1,35 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 최근 검색어 (정류장/노선 따로, 최대 10개)
+/// 최근 검색어 (최대 15개)
 class RecentSearches {
-  static const _max = 10;
-  static String _key(bool stops) => stops ? 'recent_stops' : 'recent_routes';
+  static const _max = 15;
+  static const _key = 'recent_all';
 
-  static Future<List<String>> load(bool stops) async {
+  static Future<List<String>> load() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getStringList(_key(stops)) ?? [];
+    return prefs.getStringList(_key) ?? [];
   }
 
-  static Future<List<String>> add(bool stops, String q) async {
-    final list = await load(stops);
+  static Future<List<String>> add(String q) async {
+    final list = await load();
     list
       ..remove(q)
       ..insert(0, q);
     if (list.length > _max) list.removeRange(_max, list.length);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_key(stops), list);
+    await prefs.setStringList(_key, list);
     return list;
   }
 
-  static Future<List<String>> remove(bool stops, String q) async {
-    final list = await load(stops)..remove(q);
+  static Future<List<String>> remove(String q) async {
+    final list = await load()..remove(q);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_key(stops), list);
+    await prefs.setStringList(_key, list);
     return list;
   }
 
-  static Future<void> clear(bool stops) async {
+  static Future<void> clear() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_key(stops));
+    await prefs.remove(_key);
   }
 }

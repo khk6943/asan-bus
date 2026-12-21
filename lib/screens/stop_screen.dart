@@ -114,7 +114,7 @@ class _StopScreenState extends State<StopScreen> {
         ListTile(
           dense: true,
           leading: const Icon(Icons.place_outlined),
-          title: Text(stopSubtitle(_stop)),
+          title: StopCityLine(_stop),
           subtitle: _updatedAt == null
               ? null
               : Text('${_hm(_updatedAt!)} 기준 · 30초마다 자동 새로고침'),

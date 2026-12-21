@@ -11,9 +11,11 @@ import '../widgets/common.dart';
 import 'stop_screen.dart';
 
 /// 내 주변 정류장: 지도 + 가까운 순 목록.
+/// [mapOnly]가 true면 지도 화면, false면 가까운 정류장 목록 화면.
 class NearbyScreen extends StatefulWidget {
   final TagoClient api;
-  const NearbyScreen({required this.api, super.key});
+  final bool mapOnly;
+  const NearbyScreen({required this.api, this.mapOnly = false, super.key});
 
   @override
   State<NearbyScreen> createState() => _NearbyScreenState();
@@ -28,6 +30,7 @@ class _NearbyScreenState extends State<NearbyScreen> {
   bool _loading = false;
   bool _moved = false;
   String? _locationNote;
+  MergedStop? _selected;
 
   @override
   void initState() {
@@ -41,7 +44,7 @@ class _NearbyScreenState extends State<NearbyScreen> {
       _me = LatLng(pos.latitude, pos.longitude);
       _center = _me!;
       try {
-        _map.move(_center, 16);
+        if (widget.mapOnly) _map.move(_center, 16);
       } catch (_) {
         // 지도가 아직 안 그려졌으면 initialCenter로 처리된다
       }
@@ -78,6 +81,7 @@ class _NearbyScreenState extends State<NearbyScreen> {
       _loading = true;
       _error = null;
       _moved = false;
+      _selected = null;
     });
     try {
       final raw = await widget.api.nearbyStops(at.latitude, at.longitude);
@@ -98,15 +102,39 @@ class _NearbyScreenState extends State<NearbyScreen> {
   @override
   Widget build(BuildContext context) {
     final stops = _stops ?? const <MergedStop>[];
-    return Column(children: [
-      SizedBox(
-        height: MediaQuery.of(context).size.height * 0.42,
-        child: Stack(children: [
+    if (!widget.mapOnly) {
+      return Column(children: [
+        Container(
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+          child: Row(children: [
+            Icon(_me != null ? Icons.my_location : Icons.location_searching,
+                size: 18, color: const Color(0xFF1E88E5)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(_locationNote ?? (_me != null ? '내 위치에서 가까운 정류장' : '위치를 찾는 중…'),
+                  style: const TextStyle(fontSize: 13)),
+            ),
+            TextButton.icon(
+              onPressed: _loading ? null : _locateAndLoad,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('새로고침'),
+            ),
+          ]),
+        ),
+        const Divider(height: 1),
+        Expanded(child: _list(stops)),
+      ]);
+    }
+    return Stack(children: [
           FlutterMap(
             mapController: _map,
             options: MapOptions(
               initialCenter: _center,
               initialZoom: 16,
+              onTap: (_, _) {
+                if (_selected != null) setState(() => _selected = null);
+              },
               onPositionChanged: (camera, hasGesture) {
                 if (hasGesture) {
                   _center = camera.center;
@@ -123,10 +151,10 @@ class _NearbyScreenState extends State<NearbyScreen> {
                     width: 30,
                     height: 30,
                     child: GestureDetector(
-                      onTap: () => _open(s),
+                      onTap: () => setState(() => _selected = s),
                       child: Container(
                         decoration: BoxDecoration(
-                          color: s.members.length > 1 ? const Color(0xFF6A1B9A) : const Color(0xFF1565C0),
+                          color: _selected?.key == s.key ? const Color(0xFFE53935) : const Color(0xFF1E88E5),
                           shape: BoxShape.circle,
                           border: Border.all(color: Colors.white, width: 2),
                         ),
@@ -164,26 +192,53 @@ class _NearbyScreenState extends State<NearbyScreen> {
                 ),
               ),
             ),
+          if (_loading)
+            const Positioned(top: 0, left: 0, right: 0, child: LinearProgressIndicator(minHeight: 2)),
+          if (_locationNote != null)
+            Positioned(
+              left: 12,
+              top: _moved ? 60 : 12,
+              right: 12,
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Text(_locationNote!, style: const TextStyle(fontSize: 12)),
+                ),
+              ),
+            ),
           Positioned(
             right: 12,
-            bottom: 28,
+            bottom: _selected == null ? 28 : 130,
             child: FloatingActionButton.small(
               heroTag: 'locate',
+              backgroundColor: Colors.white,
               onPressed: _locateAndLoad,
-              child: const Icon(Icons.my_location),
+              child: const Icon(Icons.my_location, color: Color(0xFF1E88E5)),
             ),
           ),
-        ]),
-      ),
-      if (_locationNote != null)
-        Container(
-          width: double.infinity,
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          padding: const EdgeInsets.all(8),
-          child: Text(_locationNote!, style: const TextStyle(fontSize: 12)),
-        ),
-      Expanded(child: _list(stops)),
-    ]);
+          if (_selected != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 16,
+              child: Card(
+                elevation: 4,
+                child: ListTile(
+                  tileColor: Colors.transparent,
+                  leading: const Icon(Icons.signpost_rounded, color: Color(0xFF1E88E5)),
+                  title: Text(_selected!.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: StopCityLine(_selected!),
+                  ),
+                  trailing: FilledButton(
+                    onPressed: () => _open(_selected!),
+                    child: const Text('도착 정보'),
+                  ),
+                ),
+              ),
+            ),
+        ]);
   }
 
   Widget _list(List<MergedStop> stops) {
@@ -196,16 +251,14 @@ class _NearbyScreenState extends State<NearbyScreen> {
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, i) {
         final s = stops[i];
-        final d = distanceMeters(_center.latitude, _center.longitude, s.lat, s.lng);
+        final from = _me ?? _center;
+        final d = distanceMeters(from.latitude, from.longitude, s.lat, s.lng);
         return ListTile(
           leading: const Icon(Icons.signpost_outlined),
           title: Text(s.name),
-          subtitle: Text(stopSubtitle(s)),
+          subtitle: Padding(padding: const EdgeInsets.only(top: 4), child: StopCityLine(s)),
           trailing: Text('${d.round()}m'),
-          onTap: () {
-            _map.move(LatLng(s.lat, s.lng), 17);
-            _open(s);
-          },
+          onTap: () => _open(s),
         );
       },
     );
