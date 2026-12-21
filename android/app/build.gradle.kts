@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "kr.asanbus.asan_bus"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications(androidx.core 1.19)가 37 이상을 요구
+    compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
