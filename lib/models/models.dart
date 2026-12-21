@@ -1,0 +1,221 @@
+import 'dart:math' as math;
+
+import '../config.dart';
+import 'json_utils.dart';
+
+/// 한 도시 데이터 안의 정류장 하나.
+class StopRef {
+  final String cityCode;
+  final String nodeId;
+  final String nodeNo; // 정류장 번호 (화면 표시용, 없을 수 있음)
+  final String name;
+  final double lat;
+  final double lng;
+
+  const StopRef({
+    required this.cityCode,
+    required this.nodeId,
+    required this.nodeNo,
+    required this.name,
+    required this.lat,
+    required this.lng,
+  });
+
+  factory StopRef.fromTago(Map<String, dynamic> j, {String? cityCode}) => StopRef(
+        cityCode: cityCode ?? asString(j['citycode']),
+        nodeId: asString(j['nodeid']),
+        nodeNo: asString(j['nodeno']),
+        name: asString(j['nodenm']),
+        lat: asDouble(j['gpslati']) ?? 0,
+        lng: asDouble(j['gpslong']) ?? 0,
+      );
+
+  factory StopRef.fromJson(Map<String, dynamic> j) => StopRef(
+        cityCode: j['cityCode'] as String,
+        nodeId: j['nodeId'] as String,
+        nodeNo: j['nodeNo'] as String? ?? '',
+        name: j['name'] as String,
+        lat: (j['lat'] as num).toDouble(),
+        lng: (j['lng'] as num).toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'cityCode': cityCode,
+        'nodeId': nodeId,
+        'nodeNo': nodeNo,
+        'name': name,
+        'lat': lat,
+        'lng': lng,
+      };
+
+  bool get hasCoords => lat != 0 && lng != 0;
+}
+
+/// 실제 한 곳에 있는 정류장. 아산·천안 데이터에 따로 있는 같은 정류장을 하나로 묶은 것.
+class MergedStop {
+  final List<StopRef> members;
+  const MergedStop(this.members);
+
+  StopRef get primary => members.first;
+  String get name => primary.name;
+  double get lat => primary.lat;
+  double get lng => primary.lng;
+
+  /// 즐겨찾기 등에서 쓰는 고유 키
+  String get key => members.map((m) => '${m.cityCode}:${m.nodeId}').join('|');
+
+  String get cityLabel => members.map((m) => City.nameOf(m.cityCode)).toSet().join('·');
+
+  String get nodeNoLabel =>
+      members.map((m) => m.nodeNo).where((n) => n.isNotEmpty).toSet().join(', ');
+
+  /// 다른 이름으로 등록된 경우 함께 보여준다.
+  List<String> get otherNames =>
+      members.map((m) => m.name).toSet().where((n) => n != name).toList();
+
+  factory MergedStop.fromJson(Map<String, dynamic> j) => MergedStop(
+      (j['members'] as List).map((e) => StopRef.fromJson(Map<String, dynamic>.from(e))).toList());
+
+  Map<String, dynamic> toJson() => {'members': members.map((m) => m.toJson()).toList()};
+}
+
+/// 정류장 도착 예정 정보 한 건 (버스 한 대).
+class Arrival {
+  final String cityCode;
+  final String routeId;
+  final String routeNo;
+  final String routeType;
+  final int arrTimeSec;
+  final int stopsAway;
+  final bool lowFloor;
+
+  const Arrival({
+    required this.cityCode,
+    required this.routeId,
+    required this.routeNo,
+    required this.routeType,
+    required this.arrTimeSec,
+    required this.stopsAway,
+    required this.lowFloor,
+  });
+
+  factory Arrival.fromTago(Map<String, dynamic> j, String cityCode) => Arrival(
+        cityCode: cityCode,
+        routeId: asString(j['routeid']),
+        routeNo: asString(j['routeno']),
+        routeType: asString(j['routetp']),
+        arrTimeSec: asInt(j['arrtime']) ?? 0,
+        stopsAway: asInt(j['arrprevstationcnt']) ?? 0,
+        lowFloor: asString(j['vehicletp']).contains('저상'),
+      );
+}
+
+/// 노선 기본 정보.
+class BusRoute {
+  final String cityCode;
+  final String routeId;
+  final String routeNo;
+  final String routeType;
+  final String startStop;
+  final String endStop;
+  final String firstBus; // HHmm
+  final String lastBus; // HHmm
+  final int? intervalMin;
+
+  const BusRoute({
+    required this.cityCode,
+    required this.routeId,
+    required this.routeNo,
+    this.routeType = '',
+    this.startStop = '',
+    this.endStop = '',
+    this.firstBus = '',
+    this.lastBus = '',
+    this.intervalMin,
+  });
+
+  factory BusRoute.fromTago(Map<String, dynamic> j, String cityCode) => BusRoute(
+        cityCode: cityCode,
+        routeId: asString(j['routeid']),
+        routeNo: asString(j['routeno']),
+        routeType: asString(j['routetp']),
+        startStop: asString(j['startnodenm']),
+        endStop: asString(j['endnodenm']),
+        firstBus: asString(j['startvehicletime']),
+        lastBus: asString(j['endvehicletime']),
+        intervalMin: asInt(j['intervaltime']),
+      );
+
+  factory BusRoute.fromJson(Map<String, dynamic> j) => BusRoute(
+        cityCode: j['cityCode'] as String,
+        routeId: j['routeId'] as String,
+        routeNo: j['routeNo'] as String,
+        routeType: j['routeType'] as String? ?? '',
+        startStop: j['startStop'] as String? ?? '',
+        endStop: j['endStop'] as String? ?? '',
+      );
+
+  Map<String, dynamic> toJson() => {
+        'cityCode': cityCode,
+        'routeId': routeId,
+        'routeNo': routeNo,
+        'routeType': routeType,
+        'startStop': startStop,
+        'endStop': endStop,
+      };
+
+  String get key => '$cityCode:$routeId';
+}
+
+/// 노선이 지나는 정류장 (순서 포함).
+class RouteStop {
+  final StopRef stop;
+  final int order;
+  final String upDown; // 0: 상행, 1: 하행 (도시마다 다를 수 있음)
+
+  const RouteStop(this.stop, this.order, this.upDown);
+
+  factory RouteStop.fromTago(Map<String, dynamic> j, String cityCode) => RouteStop(
+        StopRef.fromTago(j, cityCode: cityCode),
+        asInt(j['nodeord']) ?? 0,
+        asString(j['updowncd']),
+      );
+}
+
+/// 운행 중인 버스 위치.
+class BusLocation {
+  final String vehicleNo;
+  final double lat;
+  final double lng;
+  final String nodeId;
+  final int nodeOrder;
+
+  const BusLocation({
+    required this.vehicleNo,
+    required this.lat,
+    required this.lng,
+    required this.nodeId,
+    required this.nodeOrder,
+  });
+
+  factory BusLocation.fromTago(Map<String, dynamic> j) => BusLocation(
+        vehicleNo: asString(j['vehicleno']),
+        lat: asDouble(j['gpslati']) ?? 0,
+        lng: asDouble(j['gpslong']) ?? 0,
+        nodeId: asString(j['nodeid']),
+        nodeOrder: asInt(j['nodeord']) ?? 0,
+      );
+}
+
+/// 두 좌표 사이 거리(m)
+double distanceMeters(double lat1, double lng1, double lat2, double lng2) {
+  const r = 6371000.0;
+  final dLat = (lat2 - lat1) * math.pi / 180;
+  final dLng = (lng2 - lng1) * math.pi / 180;
+  final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+      math.cos(lat1 * math.pi / 180) *
+          math.cos(lat2 * math.pi / 180) *
+          math.sin(dLng / 2) *
+          math.sin(dLng / 2);
+  return 2 * r * math.asin(math.sqrt(a));
+}

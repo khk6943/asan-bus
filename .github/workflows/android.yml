@@ -1,0 +1,39 @@
+name: Android APK
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+      # API 키는 저장소 Settings → Secrets → Actions 의 TAGO_API_KEY 에서 넣는다.
+      # 비어 있어도 빌드는 되고, 앱 설정 화면에서 키를 입력하면 된다.
+      - name: Build APK
+        env:
+          TAGO_API_KEY: ${{ secrets.TAGO_API_KEY }}
+        run: flutter build apk --release --dart-define=TAGO_API_KEY="$TAGO_API_KEY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asan-bus-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
