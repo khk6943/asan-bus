@@ -6,13 +6,52 @@ import 'screens/favorites_screen.dart';
 import 'screens/nearby_screen.dart';
 import 'screens/search_screen.dart';
 import 'screens/settings_screen.dart';
+import 'services/alarms.dart';
 import 'services/favorites.dart';
+import 'services/notifier.dart';
+import 'widgets/alarm_banner.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ApiKeyStore.load();
   await favorites.load();
+  await Notifier.init();
   runApp(const AsanBusApp());
+}
+
+/// 앱 대표 색 (밝은 파랑)
+const brandBlue = Color(0xFF1E88E5);
+
+ThemeData buildLightTheme() {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: brandBlue,
+    brightness: Brightness.light,
+  ).copyWith(primary: brandBlue, surface: Colors.white);
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: const Color(0xFFF5F7FA),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: brandBlue,
+      foregroundColor: Colors.white,
+      elevation: 0,
+      centerTitle: false,
+    ),
+    tabBarTheme: const TabBarThemeData(
+      labelColor: Colors.white,
+      unselectedLabelColor: Color(0xCCFFFFFF),
+      indicatorColor: Colors.white,
+      indicatorSize: TabBarIndicatorSize.tab,
+      dividerColor: Colors.transparent,
+      labelStyle: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+    ),
+    cardTheme: const CardThemeData(
+      color: Colors.white,
+      elevation: 0.5,
+      margin: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    ),
+    listTileTheme: const ListTileThemeData(tileColor: Colors.white),
+  );
 }
 
 class AsanBusApp extends StatelessWidget {
@@ -23,9 +62,8 @@ class AsanBusApp extends StatelessWidget {
     return MaterialApp(
       title: '아산·천안 버스',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: const Color(0xFF1565C0), useMaterial3: true),
-      darkTheme: ThemeData(
-          colorSchemeSeed: const Color(0xFF1565C0), brightness: Brightness.dark, useMaterial3: true),
+      theme: buildLightTheme(),
+      themeMode: ThemeMode.light, // 폰이 다크 모드여도 밝은 화면
       home: const HomeScreen(),
     );
   }
@@ -38,47 +76,72 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
   final _api = TagoClient();
+  late final TabController _tabs = TabController(length: 3, vsync: this)
+    ..addListener(() {
+      if (_tabs.index != _index) {
+        setState(() {
+          _index = _tabs.index;
+          _built.add(_index);
+        });
+      }
+    });
   int _index = 0;
   // 내 주변 탭은 처음 열 때 위치 권한을 묻도록 늦게 만든다
   final _built = <int>{0};
 
   @override
+  void initState() {
+    super.initState();
+    alarms.api = _api;
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openSettings() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+    setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
     final pages = [
-      FavoritesScreen(api: _api),
+      FavoritesScreen(api: _api, onGoSearch: () => _tabs.animateTo(1)),
       SearchScreen(api: _api),
       NearbyScreen(api: _api),
     ];
     return Scaffold(
       appBar: AppBar(
-        title: const Text('아산·천안 버스'),
+        title: const Row(children: [
+          Icon(Icons.directions_bus_filled),
+          SizedBox(width: 8),
+          Text('아산·천안 버스', style: TextStyle(fontWeight: FontWeight.bold)),
+        ]),
         actions: [
-          IconButton(
-            tooltip: '설정',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
-              setState(() {});
-            },
-          ),
+          IconButton(tooltip: '설정', icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
         ],
+        bottom: TabBar(
+          controller: _tabs,
+          tabs: const [
+            Tab(icon: Icon(Icons.star_rounded, size: 20), text: '즐겨찾기', iconMargin: EdgeInsets.only(bottom: 2)),
+            Tab(icon: Icon(Icons.search, size: 20), text: '검색', iconMargin: EdgeInsets.only(bottom: 2)),
+            Tab(icon: Icon(Icons.near_me, size: 20), text: '내 주변', iconMargin: EdgeInsets.only(bottom: 2)),
+          ],
+        ),
       ),
       body: Column(children: [
         if (!ApiKeyStore.hasKey)
           MaterialBanner(
+            backgroundColor: const Color(0xFFFFF8E1),
             content: const Text('API 키가 없어 버스 정보를 불러올 수 없어요.'),
-            actions: [
-              TextButton(
-                onPressed: () async {
-                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
-                  setState(() {});
-                },
-                child: const Text('키 입력'),
-              ),
-            ],
+            actions: [TextButton(onPressed: _openSettings, child: const Text('키 입력'))],
           ),
+        const AlarmBanner(),
         Expanded(
           child: IndexedStack(
             index: _index,
@@ -88,18 +151,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ]),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() {
-          _index = i;
-          _built.add(i);
-        }),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.star_border), selectedIcon: Icon(Icons.star), label: '즐겨찾기'),
-          NavigationDestination(icon: Icon(Icons.search), label: '검색'),
-          NavigationDestination(icon: Icon(Icons.near_me_outlined), selectedIcon: Icon(Icons.near_me), label: '내 주변'),
-        ],
-      ),
     );
   }
 }

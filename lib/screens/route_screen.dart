@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/tago_client.dart';
 import '../models/models.dart';
+import '../services/alarms.dart';
 import '../services/favorites.dart';
 import '../widgets/common.dart';
 import 'stop_screen.dart';
@@ -39,6 +40,7 @@ class _RouteScreenState extends State<RouteScreen> {
   void initState() {
     super.initState();
     favorites.addListener(_onFav);
+    alarms.addListener(_onFav);
     _load();
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => _loadBuses());
   }
@@ -47,6 +49,7 @@ class _RouteScreenState extends State<RouteScreen> {
   void dispose() {
     _timer?.cancel();
     favorites.removeListener(_onFav);
+    alarms.removeListener(_onFav);
     _scroll.dispose();
     super.dispose();
   }
@@ -232,9 +235,41 @@ class _RouteScreenState extends State<RouteScreen> {
                   ],
                 ),
               ),
+              _alightButton(s),
             ]),
           ),
         );
+      },
+    );
+  }
+
+  Widget _alightButton(RouteStop s) {
+    final active = alarms.alight?.stop.nodeId == s.stop.nodeId;
+    return IconButton(
+      tooltip: '여기서 내리기 알림',
+      icon: Icon(active ? Icons.hail : Icons.hail_outlined,
+          color: active ? const Color(0xFF1E88E5) : Colors.grey),
+      onPressed: () async {
+        if (active) {
+          alarms.clearAlight();
+          return;
+        }
+        if (!s.stop.hasCoords) return;
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('하차 알림'),
+            content: Text('${s.stop.name} 정류장에 가까워지면(약 300m) 알려드릴게요.\n'
+                '버스에 탄 뒤 켜 두세요. 화면을 꺼도 알려줘요.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('알림 켜기')),
+            ],
+          ),
+        );
+        if (ok == true) {
+          await alarms.setAlight(AlightAlarm(routeNo: _route.routeNo, stop: s.stop));
+        }
       },
     );
   }

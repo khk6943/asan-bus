@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/tago_client.dart';
 import '../models/models.dart';
+import '../services/alarms.dart';
+import '../services/arrival_loader.dart';
 import '../services/favorites.dart';
 import '../services/stop_merger.dart';
 import '../widgets/common.dart';
@@ -19,15 +21,9 @@ class StopScreen extends StatefulWidget {
   State<StopScreen> createState() => _StopScreenState();
 }
 
-class _RouteArrivals {
-  final Arrival first;
-  final List<Arrival> all;
-  _RouteArrivals(this.all) : first = all.first;
-}
-
 class _StopScreenState extends State<StopScreen> {
   late MergedStop _stop = widget.stop;
-  List<_RouteArrivals>? _arrivals;
+  List<RouteArrivals>? _arrivals;
   Object? _error;
   bool _loading = false;
   DateTime? _updatedAt;
@@ -37,6 +33,7 @@ class _StopScreenState extends State<StopScreen> {
   void initState() {
     super.initState();
     favorites.addListener(_onFav);
+    alarms.addListener(_onFav);
     _init();
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
   }
@@ -45,6 +42,7 @@ class _StopScreenState extends State<StopScreen> {
   void dispose() {
     _timer?.cancel();
     favorites.removeListener(_onFav);
+    alarms.removeListener(_onFav);
     super.dispose();
   }
 
@@ -76,17 +74,7 @@ class _StopScreenState extends State<StopScreen> {
     if (_loading) return;
     setState(() => _loading = true);
     try {
-      final results = await Future.wait(
-          _stop.members.map((m) => widget.api.arrivals(m.cityCode, m.nodeId)));
-      final byRoute = <String, List<Arrival>>{};
-      for (final a in results.expand((e) => e)) {
-        byRoute.putIfAbsent('${a.cityCode}:${a.routeId}', () => []).add(a);
-      }
-      final grouped = byRoute.values.map((l) {
-        l.sort((a, b) => a.arrTimeSec.compareTo(b.arrTimeSec));
-        return _RouteArrivals(l);
-      }).toList()
-        ..sort((a, b) => a.first.arrTimeSec.compareTo(b.first.arrTimeSec));
+      final grouped = await loadArrivals(widget.api, _stop);
       if (!mounted) return;
       setState(() {
         _arrivals = grouped;
@@ -137,6 +125,56 @@ class _StopScreenState extends State<StopScreen> {
     );
   }
 
+  Widget _bell(Arrival a) {
+    final nodeIds = _stop.members.map((m) => m.nodeId).toSet();
+    final active = alarms.arrivalFor(a.cityCode, a.routeId, nodeIds);
+    return IconButton(
+      tooltip: '도착 알림',
+      icon: Icon(active != null ? Icons.notifications_active : Icons.notifications_none,
+          color: active != null ? const Color(0xFF1E88E5) : null),
+      onPressed: () async {
+        if (active != null) {
+          alarms.removeArrival(active);
+          return;
+        }
+        final minutes = await showModalBottomSheet<int>(
+          context: context,
+          backgroundColor: Colors.white,
+          builder: (context) => SafeArea(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ListTile(
+                title: Text('${a.routeNo}번 도착 알림',
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: const Text('버스가 이만큼 남았을 때 알려드려요. 화면을 꺼도 알려줘요.'),
+              ),
+              for (final m in const [1, 3, 5, 10])
+                ListTile(
+                  leading: const Icon(Icons.alarm),
+                  title: Text('$m분 전'),
+                  onTap: () => Navigator.pop(context, m),
+                ),
+            ]),
+          ),
+        );
+        if (minutes == null) return;
+        final member = _stop.members.firstWhere((m) => m.cityCode == a.cityCode,
+            orElse: () => _stop.primary);
+        await alarms.addArrival(ArrivalAlarm(
+          cityCode: a.cityCode,
+          nodeId: member.nodeId,
+          stopName: _stop.name,
+          routeId: a.routeId,
+          routeNo: a.routeNo,
+          minutesBefore: minutes,
+        ));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${a.routeNo}번 버스가 $minutes분 전에 오면 알려드릴게요')));
+        }
+      },
+    );
+  }
+
   String _hm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
 
@@ -162,7 +200,7 @@ class _StopScreenState extends State<StopScreen> {
         itemBuilder: (context, i) {
           final r = list[i];
           final a = r.first;
-          final next = r.all.length > 1 ? r.all[1] : null;
+          final next = r.second;
           return ListTile(
             leading: RouteNoBadge(a.routeNo, a.routeType),
             title: Row(children: [
@@ -182,7 +220,7 @@ class _StopScreenState extends State<StopScreen> {
                 if (next.lowFloor) const Text(' (저상)'),
               ],
             ]),
-            trailing: const Icon(Icons.chevron_right),
+            trailing: _bell(a),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
