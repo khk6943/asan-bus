@@ -30,7 +30,7 @@
 
 **키는 저장소에 절대 커밋하지 않습니다.** 넣는 방법은 셋 중 하나:
 
-1. **GitHub에서 빌드할 때 (추천)**: 저장소 Settings → Secrets and variables → Actions → New repository secret, 이름 `TAGO_API_KEY`, 값에 키
+1. **앱에서 (추천)**: 오른쪽 위 ⚙️ 설정 → 인증키 붙여넣기 → 저장 (폰에만 저장됨). 저장소가 공개라서 GitHub 빌드에는 키를 넣지 않아요.
 2. **직접 빌드할 때**: `flutter run --dart-define=TAGO_API_KEY=발급받은키`
 3. **앱에서**: 오른쪽 위 ⚙️ 설정 → 인증키 붙여넣기 → 저장 (폰에만 저장됨)
 
