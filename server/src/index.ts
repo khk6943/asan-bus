@@ -1,0 +1,155 @@
+import { DurableObject } from 'cloudflare:workers';
+import { SharedCache } from './cache.ts';
+import { CITIES, KINDS, pick } from './kinds.ts';
+import { TagoError, buildUrl, fetchItems, parseItems } from './tago.ts';
+
+interface Env {
+  BUS: DurableObjectNamespace<BusHub>;
+  TAGO_API_KEY?: string;
+  DIAG_TOKEN?: string;
+}
+
+/** TAGO 개발계정 한도를 API마다 하루 10,000번으로 보고 조금 남겨 둔다. */
+const DAILY_BUDGET = 9500;
+/** 한 IP가 1분에 물을 수 있는 횟수. 통신사는 여러 폰이 IP를 같이 쓰므로 넉넉하게. */
+const PER_IP_PER_MINUTE = 240;
+
+type Reply = { status: number; body: string };
+const failure = (status: number, error: string): Reply => ({ status, body: JSON.stringify({ error }) });
+
+/** 모든 요청이 모이는 한 곳. 저장·중복 제거·하루 사용량을 맡는다. */
+export class BusHub extends DurableObject<Env> {
+  private sql: SqlStorage;
+  private cache: SharedCache;
+  private minute = 0;
+  private hits = new Map<string, number>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec('CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at INTEGER NOT NULL, json TEXT NOT NULL) WITHOUT ROWID');
+    this.sql.exec('CREATE TABLE IF NOT EXISTS usage (key TEXT PRIMARY KEY, calls INTEGER NOT NULL) WITHOUT ROWID');
+    this.cache = new SharedCache(
+      {
+        get: (key) => this.sql.exec<{ at: number; json: string }>('SELECT at, json FROM cache WHERE key = ?', key).toArray()[0],
+        put: (key, e) => { this.sql.exec('INSERT OR REPLACE INTO cache (key, at, json) VALUES (?, ?, ?)', key, e.at, e.json); },
+      },
+      (p) => ctx.waitUntil(p),
+    );
+  }
+
+  async query(name: string, city: string, id: string, wait: boolean, ip: string): Promise<Reply> {
+    const apiKey = this.env.TAGO_API_KEY?.trim();
+    if (!apiKey) return failure(503, '서버에 API 키가 없음');
+    if (this.tooMany(ip)) return failure(429, '요청이 너무 많음');
+
+    const kind = KINDS[name];
+    const params: Record<string, string> = { cityCode: city, numOfRows: String(kind.rows), pageNo: '1' };
+    if (kind.id) params[kind.id[1]] = id;
+    const isList = !kind.id;
+    try {
+      const r = await this.cache.get(`${name}:${city}:${id}`, kind, wait, async () => {
+        const items = await fetchItems(buildUrl(kind.path, params, apiKey), {
+          fetch: (url, init) => fetch(url, init),
+          spend: () => this.spend(kind.api),
+          // 전체 목록은 커서 오래 걸린다. 중복 요청 없이 기다린다.
+          ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : {}),
+        });
+        if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
+        return JSON.stringify(pick(items, kind.fields));
+      });
+      return { status: 200, body: `{"age":${r.age},"stale":${r.stale},"items":${r.json}}` };
+    } catch (e) {
+      return failure(502, e instanceof TagoError ? e.message : '서버 오류');
+    }
+  }
+
+  usage(): Record<string, number> {
+    const rows = this.sql.exec<{ key: string; calls: number }>('SELECT key, calls FROM usage WHERE key LIKE ?', `${koreanDay()}:%`);
+    return Object.fromEntries(rows.toArray().map((r) => [r.key, r.calls]));
+  }
+
+  async probe(city: string, node: string) {
+    if (!this.spend('arrival')) return { error: '하루 사용 한도 초과' };
+    return probeTago(this.env, city, node);
+  }
+
+  /** 하루 한도 안이면 한 번 쓴 것으로 기록한다. */
+  private spend(api: string): boolean {
+    const day = koreanDay();
+    const key = `${day}:${api}`;
+    const used = this.sql.exec<{ calls: number }>('SELECT calls FROM usage WHERE key = ?', key).toArray()[0]?.calls ?? 0;
+    if (used >= DAILY_BUDGET) return false;
+    if (used === 0) {
+      // 새 날의 첫 호출 때 지난 기록과 다시 쓰지 않을 답을 지운다
+      this.sql.exec('DELETE FROM usage WHERE key < ?', day);
+      const now = Date.now();
+      for (const [name, k] of Object.entries(KINDS)) {
+        this.sql.exec('DELETE FROM cache WHERE key LIKE ? AND at < ?', `${name}:%`, now - k.stale * 1000);
+      }
+    }
+    this.sql.exec('INSERT OR REPLACE INTO usage (key, calls) VALUES (?, ?)', key, used + 1);
+    return true;
+  }
+
+  private tooMany(ip: string): boolean {
+    const minute = Math.floor(Date.now() / 60000);
+    if (minute !== this.minute) {
+      this.minute = minute;
+      this.hits.clear();
+    }
+    const n = (this.hits.get(ip) ?? 0) + 1;
+    this.hits.set(ip, n);
+    return n > PER_IP_PER_MINUTE;
+  }
+}
+
+/** 한국 날짜 (TAGO 한도는 한국 날짜로 바뀐다고 본다) */
+const koreanDay = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+
+/** TAGO에 딱 한 번 묻고 걸린 시간을 잰다. 어느 위치에서 실행됐는지도 알려준다. */
+async function probeTago(env: Env, city: string, node: string) {
+  const trace = await fetch('https://www.cloudflare.com/cdn-cgi/trace').then((r) => r.text()).catch(() => '');
+  const colo = /colo=(\w+)/.exec(trace)?.[1] ?? '?';
+  const k = KINDS.arrivals;
+  const url = buildUrl(k.path, { cityCode: city, nodeId: node, numOfRows: '100' }, env.TAGO_API_KEY?.trim() ?? '');
+  const start = Date.now();
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+    const items = parseItems(await res.text());
+    return { colo, ok: true, ms: Date.now() - start, buses: items.length };
+  } catch (e) {
+    const why = e instanceof TagoError ? e.message : e instanceof Error ? e.name : '?';
+    return { colo, ok: false, ms: Date.now() - start, why };
+  }
+}
+
+const reply = (r: Reply) =>
+  new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+    if (req.method !== 'GET') return reply(failure(405, 'GET만 가능'));
+    const hub = env.BUS.get(env.BUS.idFromName('main'), { locationHint: 'apac' });
+
+    const city = url.searchParams.get('city') ?? '';
+    if (url.pathname.startsWith('/diag/')) {
+      if (!env.DIAG_TOKEN || req.headers.get('authorization') !== `Bearer ${env.DIAG_TOKEN}`) return reply(failure(404, '없는 주소'));
+      if (url.pathname === '/diag/usage') return reply({ status: 200, body: JSON.stringify(await hub.usage()) });
+      const node = url.searchParams.get('node') ?? '';
+      const out = url.pathname === '/diag/worker' ? await probeTago(env, city, node) : await hub.probe(city, node);
+      return reply({ status: 200, body: JSON.stringify(out) });
+    }
+
+    const name = /^\/v1\/([a-z-]+)$/.exec(url.pathname)?.[1] ?? '';
+    if (!Object.hasOwn(KINDS, name)) return reply(failure(404, '없는 주소'));
+    if (!CITIES.includes(city)) return reply(failure(400, 'city가 잘못됨'));
+    const idName = KINDS[name].id?.[0];
+    const id = idName ? url.searchParams.get(idName) ?? '' : '';
+    if (idName && !/^[A-Za-z0-9]{3,30}$/.test(id)) return reply(failure(400, `${idName}가 잘못됨`));
+
+    const wait = url.searchParams.get('wait') === '1';
+    return reply(await hub.query(name, city, id, wait, req.headers.get('cf-connecting-ip') ?? '?'));
+  },
+} satisfies ExportedHandler<Env>;
