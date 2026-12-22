@@ -15,7 +15,7 @@ class SettingsScreen extends StatelessWidget {
         const ListTile(
           leading: Icon(Icons.info_outline),
           title: Text('앱 버전'),
-          trailing: Text(buildNumber, style: TextStyle(fontSize: 14)),
+          trailing: Text(appVersionLabel, style: TextStyle(fontSize: 14)),
         ),
         const Divider(height: 1),
         const ListTile(
@@ -58,7 +58,7 @@ class OpenSourceLicensesScreen extends StatelessWidget {
       delegates: const [_LicenseTextDelegate()],
       child: const LicensePage(
         applicationName: '아산·천안 버스',
-        applicationVersion: '버전 $buildNumber',
+        applicationVersion: '버전 $appVersionLabel',
       ),
     );
   }
