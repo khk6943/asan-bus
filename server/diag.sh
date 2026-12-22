@@ -24,7 +24,7 @@ probe worker & probe hub & wait
 for from in worker hub; do
   echo "== $from 에서 TAGO로 한 번씩 15번"
   cat "$from.txt"
-  jq -R 'fromjson? // empty' "$from.txt" | jq -s 'def med: sort | .[length/2|floor]; {성공: (map(select(.ok))|length), 전체: length, 중간값ms: (map(select(.ok).ms)|med), 최대ms: (map(.ms)|max)}'
+  jq -R 'fromjson? // empty' "$from.txt" | jq -s 'def med: sort | .[length/2|floor]; {"성공": (map(select(.ok))|length), "전체": length, "중간값ms": (map(select(.ok).ms)|med), "최대ms": (map(.ms)|max)}'
 done
 
 echo "== 앱이 쓰는 주소: 처음 여는 정류장 / 바로 다시"
