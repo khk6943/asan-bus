@@ -1,6 +1,7 @@
 /** 실제 Workers 실행 환경(miniflare)에서 가짜 TAGO로 전체 흐름을 확인한다. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
 
@@ -8,10 +9,14 @@ let mf: Miniflare;
 const calls: URL[] = [];
 
 before(async () => {
+  rmSync('dist', { recursive: true, force: true });
   execFileSync('npx', ['wrangler', 'deploy', '--dry-run', '--outdir', 'dist'], { stdio: 'pipe' });
   mf = new Miniflare(convertV4MiniflareOptions({
-    modules: true,
-    scriptPath: 'dist/index.js',
+    modulesRoot: 'dist',
+    modules: [
+      { type: 'ESModule', path: 'dist/index.js' },
+      ...readdirSync('dist').filter((f) => f.endsWith('.txt')).map((f) => ({ type: 'Text' as const, path: `dist/${f}` })),
+    ],
     compatibilityDate: '2026-12-01',
     bindings: { TAGO_API_KEY: 'k+1', DIAG_TOKEN: 'diag' },
     durableObjects: { BUS: { className: 'BusHub', useSQLite: true } },
@@ -77,4 +82,16 @@ test('측정용 주소와 사용량', async () => {
   }
   const usage = Object.values((await get('/diag/usage', h)).body);
   assert.deepEqual(usage, [2, 1]);
+});
+
+test('개인정보처리방침: 앱과 같은 글을 웹 페이지로 보여준다', async () => {
+  const source = readFileSync('../assets/privacy.txt', 'utf8');
+  const res = await mf.dispatchFetch('http://x/privacy');
+  const html = await res.text();
+  // 운영자와 메일을 적기 전에는 공개하지 않는다
+  if (source.includes('(출시 전에 적을 예정)')) return assert.equal(res.status, 404);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type')!, /text\/html/);
+  assert.match(html, /<h1>아산·천안 버스 개인정보처리방침<\/h1>/);
+  assert.match(html, /<a href="https:\/\/osmfoundation.org\/wiki\/Privacy_Policy">/);
 });

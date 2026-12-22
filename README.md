@@ -56,3 +56,4 @@ flutter test
 - `server/` 버스 정보 서버 (공공데이터 호출·저장)
 - `lib/services/stop_merger.dart` 아산·천안 정류장 묶기 규칙
 - `lib/screens/` 화면들
+- `assets/privacy.txt` 개인정보처리방침. 앱의 설정 화면과 서버의 `/privacy` 웹 페이지가 같이 씀. 앱이 쓰는 정보가 바뀌면 이 글도 고칠 것
