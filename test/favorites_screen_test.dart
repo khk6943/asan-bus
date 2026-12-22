@@ -28,11 +28,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme: buildLightTheme(), home: Scaffold(body: FavoritesScreen(api: api))));
     await tester.pumpAndSettle();
 
-    expect(find.text('아래로 당기면'), findsOneWidget);
-    expect(find.text('새로고침'), findsOneWidget);
-    expect(find.text('왼쪽으로 밀면'), findsOneWidget);
-    expect(find.text('삭제'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('삭제')).dy, lessThan(tester.getTopLeft(find.text('220')).dy));
+    expect(find.text('당기면 새로고침'), findsOneWidget);
+    expect(find.text('왼쪽으로 밀면 삭제'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('왼쪽으로 밀면 삭제')).dy, lessThan(tester.getTopLeft(find.text('220')).dy));
 
     await tester.drag(find.text('220'), const Offset(-340, 0));
     await tester.pumpAndSettle();
