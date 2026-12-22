@@ -1,17 +1,21 @@
 import 'dart:async';
 
 import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/tago_client.dart';
+import '../config.dart';
 import '../models/models.dart';
 import '../services/alarms.dart';
 import '../services/favorites.dart';
+import '../services/search_index.dart';
 import '../widgets/common.dart';
+import '../widgets/refresh_strip.dart';
 import 'stop_screen.dart';
 
-/// 노선 상세: 지나는 정류장 목록과 지금 버스 위치.
+/// 노선 상세: 노선 정보, 지나는 정류장 목록과 지금 버스 위치.
 class RouteScreen extends StatefulWidget {
   final BusRoute route;
   final TagoClient api;
@@ -28,39 +32,48 @@ class RouteScreen extends StatefulWidget {
 }
 
 class _RouteScreenState extends State<RouteScreen> {
+  static const _period = 30;
+  static const _rowHeight = 60.0;
+
   late BusRoute _route = widget.route;
   List<RouteStop>? _stops;
   List<BusLocation> _buses = [];
   Object? _error;
-  Timer? _timer;
+  bool _loadingBuses = false;
+  bool _showMap = false;
+  int _elapsed = 0;
+  Timer? _ticker;
   final _scroll = ScrollController();
-  static const _rowHeight = 64.0;
 
   @override
   void initState() {
     super.initState();
-    favorites.addListener(_onFav);
-    alarms.addListener(_onFav);
+    favorites.addListener(_onChange);
+    alarms.addListener(_onChange);
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _loadBuses());
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_loadingBuses) return;
+      setState(() => _elapsed++);
+      if (_elapsed >= _period) _loadBuses();
+    });
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
-    favorites.removeListener(_onFav);
-    alarms.removeListener(_onFav);
+    _ticker?.cancel();
+    favorites.removeListener(_onChange);
+    alarms.removeListener(_onChange);
     _scroll.dispose();
     super.dispose();
   }
 
-  void _onFav() => setState(() {});
+  void _onChange() => setState(() {});
 
   Future<void> _load() async {
     setState(() => _error = null);
     try {
       final results = await Future.wait([
-        widget.api.routeInfo(_route.cityCode, _route.routeId),
+        widget.api.routeInfo(_route.cityCode, _route.routeId).catchError((_) => null),
         widget.api.routeStops(_route.cityCode, _route.routeId),
       ]);
       if (!mounted) return;
@@ -77,85 +90,185 @@ class _RouteScreenState extends State<RouteScreen> {
   }
 
   Future<void> _loadBuses() async {
+    if (_loadingBuses) return;
+    setState(() => _loadingBuses = true);
     try {
       final buses = await widget.api.busLocations(_route.cityCode, _route.routeId);
       if (mounted) setState(() => _buses = buses);
     } catch (_) {
       // 위치 정보는 실패해도 정류장 목록은 보여준다
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loadingBuses = false;
+          _elapsed = 0;
+        });
+      }
     }
+  }
+
+  void _scrollToIndex(int idx) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      final target = ((idx - 2) * _rowHeight).clamp(0.0, _scroll.position.maxScrollExtent);
+      _scroll.animateTo(target, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+    });
   }
 
   void _scrollToHighlight() {
     final stops = _stops;
     if (stops == null || widget.highlightNodeIds.isEmpty) return;
     final idx = stops.indexWhere((s) => widget.highlightNodeIds.contains(s.stop.nodeId));
-    if (idx < 3) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.jumpTo(((idx - 2) * _rowHeight).clamp(0, _scroll.position.maxScrollExtent));
+    if (idx >= 0) _scrollToIndex(idx);
+  }
+
+  /// "이동": 내 위치에서 가장 가까운 정류장으로
+  Future<void> _jumpToNearest() async {
+    final stops = _stops;
+    if (stops == null || stops.isEmpty) return;
+    Position? p;
+    try {
+      p = await Geolocator.getLastKnownPosition() ??
+          await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(timeLimit: Duration(seconds: 5)));
+    } catch (_) {}
+    if (p == null) {
+      _scrollToHighlight();
+      return;
+    }
+    var best = 0;
+    var bestD = double.infinity;
+    for (var i = 0; i < stops.length; i++) {
+      final d = distanceMeters(p.latitude, p.longitude, stops[i].stop.lat, stops[i].stop.lng);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
       }
-    });
+    }
+    if (_showMap) setState(() => _showMap = false);
+    _scrollToIndex(best);
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text('내 위치에서 가까운 ${stops[best].stop.name} (${bestD.round()}m)'),
+            duration: const Duration(seconds: 2)));
+    }
+  }
+
+  /// 같은 번호의 반대 방향 노선 (기점·종점이 서로 바뀐 것)
+  BusRoute? get _reverse {
+    if (!searchIndex.ready || _route.startStop.isEmpty) return null;
+    final same = searchIndex
+        .searchRoutes(_route.routeNo)
+        .where((r) => r.routeNo == _route.routeNo && r.cityCode == _route.cityCode && r.routeId != _route.routeId)
+        .toList();
+    if (same.isEmpty) return null;
+    String n(String s) => SearchIndex.normalize(s).replaceAll('건너', '').replaceAll(RegExp(r'[()]'), '');
+    return same.firstWhere(
+      (r) => n(r.startStop).contains(n(_route.endStop)) || n(_route.endStop).contains(n(r.startStop)),
+      orElse: () => same.first,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final isFav = favorites.hasRoute(_route);
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Row(children: [
-            RouteNoBadge(_route.routeNo, _route.routeType),
-            const SizedBox(width: 8),
-            CityChip(cityName(_route.cityCode)),
-          ]),
-          actions: [
-            IconButton(
-              tooltip: isFav ? '즐겨찾기 해제' : '즐겨찾기',
-              icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? Colors.amber : null),
-              onPressed: () => favorites.toggleRoute(_route),
-            ),
-            IconButton(tooltip: '새로고침', icon: const Icon(Icons.refresh), onPressed: _loadBuses),
-          ],
-          bottom: const TabBar(tabs: [Tab(text: '정류장'), Tab(text: '지도')]),
-        ),
-        body: Column(children: [
-          _header(),
-          const Divider(height: 1),
-          Expanded(
-            child: _error != null
-                ? ErrorView(_error!, onRetry: _load)
-                : _stops == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : TabBarView(
-                        physics: const NeverScrollableScrollPhysics(),
-                        children: [_stopList(), _map()],
-                      ),
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_route.routeNo, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 22)),
+        actions: [
+          IconButton(
+            tooltip: isFav ? '즐겨찾기 해제' : '즐겨찾기',
+            icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? Colors.amber : null),
+            onPressed: () => favorites.toggleRoute(_route),
           ),
-        ]),
+          IconButton(tooltip: '새로고침', icon: const Icon(Icons.refresh), onPressed: _loadBuses),
+          IconButton(
+            tooltip: '처음 화면',
+            icon: const Icon(Icons.home_outlined),
+            onPressed: () => Navigator.popUntil(context, (r) => r.isFirst),
+          ),
+        ],
       ),
+      floatingActionButton: _showMap || _stops == null
+          ? null
+          : FloatingActionButton.extended(
+              heroTag: 'jump',
+              backgroundColor: Colors.white,
+              foregroundColor: const Color(0xFF1E88E5),
+              onPressed: _jumpToNearest,
+              icon: const Icon(Icons.my_location),
+              label: const Text('내 위치로'),
+            ),
+      body: Column(children: [
+        _header(),
+        RefreshStrip(
+          left: '경유 정류장 ${_stops?.length ?? '-'}',
+          right: '${_buses.length}대 운행중',
+          elapsed: _elapsed,
+          period: _period,
+          loading: _loadingBuses,
+          color: routeColor(_route.routeType),
+        ),
+        Expanded(
+          child: _error != null
+              ? ErrorView(_error!, onRetry: _load)
+              : _stops == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : _showMap
+                      ? _map()
+                      : _stopList(),
+        ),
+      ]),
     );
   }
 
   Widget _header() {
     final r = _route;
-    final interval = (r.intervalMin ?? 0) > 0 ? ' · 배차 약 ${r.intervalMin}분' : '';
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+    final color = routeColor(r.routeType);
+    final typeLabel = r.routeType.replaceAll('버스', '');
+    // 아산 데이터의 배차간격은 실제와 맞지 않는 값이 많아서 천안만 보여준다
+    final showInterval = (r.intervalMin ?? 0) > 0 && r.cityCode == City.cheonan.code;
+    final reverse = _reverse;
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text('${typeLabel.isEmpty ? '' : '$typeLabel '}${r.routeNo}',
+              style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 8),
+          CityChip(cityName(r.cityCode)),
+        ]),
+        const SizedBox(height: 6),
         if (r.startStop.isNotEmpty)
-          Text('${r.startStop} → ${r.endStop}', style: const TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 2),
+          Text('${r.startStop} → ${r.endStop}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 4),
         Text(
           [
-            if (r.routeType.isNotEmpty) r.routeType,
             if (r.firstBus.isNotEmpty) '첫차 ${formatHm(r.firstBus)}',
             if (r.lastBus.isNotEmpty) '막차 ${formatHm(r.lastBus)}',
           ].join(' · ') +
-              interval,
-          style: const TextStyle(fontSize: 13),
+              (r.firstBus.isNotEmpty ? '  (기점 출발)' : ''),
+          style: const TextStyle(fontSize: 14, color: Colors.black87),
         ),
-        Text('운행 중 ${_buses.length}대', style: const TextStyle(fontSize: 13, color: Colors.grey)),
+        if (showInterval)
+          Text('배차간격 약 ${r.intervalMin}분', style: const TextStyle(fontSize: 14, color: Colors.black87)),
+        const SizedBox(height: 10),
+        Row(children: [
+          HeaderButton('정류장 목록', Icons.format_list_bulleted, () => setState(() => _showMap = false),
+              selected: !_showMap),
+          HeaderButton('운행경로', Icons.map_outlined, () => setState(() => _showMap = true), selected: _showMap),
+          HeaderButton(
+            '반대 방향',
+            Icons.swap_horiz,
+            reverse == null
+                ? null
+                : () => Navigator.pushReplacement(
+                    context, MaterialPageRoute(builder: (_) => RouteScreen(route: reverse, api: widget.api))),
+          ),
+        ]),
       ]),
     );
   }
@@ -170,85 +283,92 @@ class _RouteScreenState extends State<RouteScreen> {
     final color = routeColor(_route.routeType);
     return ListView.builder(
       controller: _scroll,
+      padding: const EdgeInsets.only(bottom: 80),
       itemCount: stops.length,
       itemExtent: _rowHeight,
       itemBuilder: (context, i) {
         final s = stops[i];
         final here = busesAt[s.order] ?? const [];
         final highlight = widget.highlightNodeIds.contains(s.stop.nodeId);
-        return InkWell(
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => StopScreen(stop: MergedStop([s.stop]), api: widget.api)),
-          ),
-          child: Container(
-            color: highlight ? color.withValues(alpha: 0.08) : null,
-            child: Row(children: [
-              SizedBox(
-                width: 56,
-                child: Stack(alignment: Alignment.center, children: [
-                  Positioned.fill(
-                    child: Center(
-                      child: Container(
-                        width: 4,
-                        margin: EdgeInsets.only(
-                            top: i == 0 ? _rowHeight / 2 : 0,
-                            bottom: i == stops.length - 1 ? _rowHeight / 2 : 0),
-                        color: color,
+        return Material(
+          color: highlight ? color.withValues(alpha: 0.08) : Colors.white,
+          child: InkWell(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => StopScreen(stop: MergedStop([s.stop]), api: widget.api)),
+            ),
+            child: Container(
+              decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFEEEEEE)))),
+              child: Row(children: [
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(s.stop.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: highlight ? const Color(0xFFE53935) : Colors.black87,
+                          )),
+                      Text(
+                        [
+                          if (s.stop.nodeNo.isNotEmpty) '[${s.stop.nodeNo}]',
+                          ...here.map((b) => b.vehicleNo),
+                        ].join('  '),
+                        style: TextStyle(fontSize: 12, color: here.isEmpty ? Colors.grey : color),
                       ),
-                    ),
+                    ],
                   ),
-                  if (here.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                      child: const Icon(Icons.directions_bus, color: Colors.white, size: 20),
-                    )
-                  else
-                    Container(
-                      width: 12,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: color, width: 3),
-                      ),
-                    ),
-                ]),
-              ),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(s.stop.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontWeight: highlight ? FontWeight.bold : FontWeight.normal)),
-                    Text(
-                      [
-                        if (s.stop.nodeNo.isNotEmpty) s.stop.nodeNo,
-                        ...here.map((b) => b.vehicleNo),
-                      ].join(' · '),
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
-                    ),
-                  ],
                 ),
-              ),
-              _alightButton(s),
-            ]),
+                _alightButton(s),
+                _lineCell(i, stops.length, here.isNotEmpty, color),
+              ]),
+            ),
           ),
         );
       },
     );
   }
 
+  /// 오른쪽 노선 선 + 버스 아이콘
+  Widget _lineCell(int i, int count, bool busHere, Color color) => SizedBox(
+        width: 48,
+        height: _rowHeight,
+        child: Stack(alignment: Alignment.center, children: [
+          Positioned.fill(
+            child: Center(
+              child: Container(
+                width: 5,
+                height: double.infinity,
+                margin: EdgeInsets.only(
+                    top: i == 0 ? _rowHeight / 2 : 0, bottom: i == count - 1 ? _rowHeight / 2 : 0),
+                color: color,
+              ),
+            ),
+          ),
+          if (busHere)
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle, boxShadow: const [
+                BoxShadow(blurRadius: 3, color: Colors.black26),
+              ]),
+              child: const Icon(Icons.directions_bus, color: Colors.white, size: 18),
+            )
+          else
+            Container(width: 14, height: 4, color: color),
+        ]),
+      );
+
   Widget _alightButton(RouteStop s) {
     final active = alarms.alight?.stop.nodeId == s.stop.nodeId;
     return IconButton(
       tooltip: '여기서 내리기 알림',
       icon: Icon(active ? Icons.hail : Icons.hail_outlined,
-          color: active ? const Color(0xFF1E88E5) : Colors.grey),
+          color: active ? const Color(0xFF1E88E5) : Colors.grey.shade400),
       onPressed: () async {
         if (active) {
           alarms.clearAlight();
@@ -295,7 +415,16 @@ class _RouteScreenState extends State<RouteScreen> {
               child: GestureDetector(
                 onTap: () => ScaffoldMessenger.of(context)
                   ..hideCurrentSnackBar()
-                  ..showSnackBar(SnackBar(content: Text(s.stop.name))),
+                  ..showSnackBar(SnackBar(
+                    content: Text(s.stop.name),
+                    action: SnackBarAction(
+                      label: '도착 정보',
+                      onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => StopScreen(stop: MergedStop([s.stop]), api: widget.api))),
+                    ),
+                  )),
                 child: Container(
                   decoration: BoxDecoration(
                     color: Colors.white,

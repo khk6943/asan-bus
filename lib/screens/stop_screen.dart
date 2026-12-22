@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/tago_client.dart';
@@ -9,6 +11,7 @@ import '../services/arrival_loader.dart';
 import '../services/favorites.dart';
 import '../services/stop_merger.dart';
 import '../widgets/common.dart';
+import '../widgets/refresh_strip.dart';
 import 'route_screen.dart';
 
 /// 정류장 도착 정보. 아산·천안 버스를 한 화면에 함께 보여준다.
@@ -28,6 +31,9 @@ class _StopScreenState extends State<StopScreen> {
   bool _loading = false;
   DateTime? _updatedAt;
   Timer? _timer;
+  static const _period = 30;
+  int _elapsed = 0;
+  bool _showMap = false;
 
   @override
   void initState() {
@@ -35,7 +41,11 @@ class _StopScreenState extends State<StopScreen> {
     favorites.addListener(_onFav);
     alarms.addListener(_onFav);
     _init();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_loading) return;
+      setState(() => _elapsed++);
+      if (_elapsed >= _period) _refresh();
+    });
   }
 
   @override
@@ -127,6 +137,7 @@ class _StopScreenState extends State<StopScreen> {
     if (!mounted) return;
     setState(() {
       _loading = false;
+      _elapsed = 0;
       if (ok.any((x) => x)) {
         _updatedAt = DateTime.now();
         _fromCache = false;
@@ -140,7 +151,7 @@ class _StopScreenState extends State<StopScreen> {
     final isFav = favorites.hasStop(_stop);
     return Scaffold(
       appBar: AppBar(
-        title: Text(_stop.name),
+        title: const Text('정류장'),
         actions: [
           IconButton(
             tooltip: isFav ? '즐겨찾기 해제' : '즐겨찾기',
@@ -158,19 +169,71 @@ class _StopScreenState extends State<StopScreen> {
         ],
       ),
       body: Column(children: [
-        ListTile(
-          dense: true,
-          leading: const Icon(Icons.place_outlined),
-          title: StopCityLine(_stop),
-          subtitle: Text(_updatedAt != null
-              ? '${_hm(_updatedAt!)} 기준 · 30초마다 자동 새로고침'
-              : _fromCache
-                  ? '조금 전 정보예요 · 새로 불러오는 중…'
-                  : '도착 정보 불러오는 중…'),
+        _header(),
+        RefreshStrip(
+          left: '도착 예정 ${_arrivals?.length ?? 0}개 노선',
+          right: '곧 도착 ${_soonCount()}대',
+          elapsed: _elapsed,
+          period: _period,
+          loading: _loading,
+          color: const Color(0xFF1E88E5),
         ),
-        const Divider(height: 1),
-        Expanded(child: _body()),
+        if (_fromCache && _updatedAt == null)
+          Container(
+            width: double.infinity,
+            color: const Color(0xFFFFF8E1),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: const Text('조금 전 정보를 먼저 보여주고 있어요. 새로 불러오는 중…', style: TextStyle(fontSize: 12)),
+          ),
+        Expanded(child: _showMap ? _map() : _body()),
       ]),
+    );
+  }
+
+  int _soonCount() =>
+      (_arrivals ?? const <RouteArrivals>[]).where((r) => r.first.arrTimeSec < 180).length;
+
+  Widget _header() {
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(_stop.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        StopCityLine(_stop),
+        if (_stop.members.length > 1)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('아산·천안 버스를 함께 보여줘요', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          ),
+        const SizedBox(height: 10),
+        Row(children: [
+          HeaderButton('도착 정보', Icons.directions_bus_outlined, () => setState(() => _showMap = false),
+              selected: !_showMap),
+          HeaderButton('정류장 위치', Icons.map_outlined,
+              _stop.primary.hasCoords ? () => setState(() => _showMap = true) : null,
+              selected: _showMap),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _map() {
+    final p = LatLng(_stop.lat, _stop.lng);
+    return FlutterMap(
+      options: MapOptions(initialCenter: p, initialZoom: 17),
+      children: [
+        osmTileLayer(),
+        MarkerLayer(markers: [
+          Marker(
+            point: p,
+            width: 40,
+            height: 40,
+            child: const Icon(Icons.location_on, color: Color(0xFFE53935), size: 40),
+          ),
+        ]),
+        SimpleAttributionLayer.singleLink(text: mapAttribution),
+      ],
     );
   }
 
@@ -224,8 +287,6 @@ class _StopScreenState extends State<StopScreen> {
     );
   }
 
-  String _hm(DateTime t) =>
-      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
 
   Widget _body() {
     if (_error != null && _arrivals == null) return ErrorView(_error!, onRetry: _refresh);
