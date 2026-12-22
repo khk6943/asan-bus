@@ -60,6 +60,11 @@ class AsanBusApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildLightTheme(),
       themeMode: ThemeMode.light, // 폰이 다크 모드여도 밝은 화면
+      // 폰 아래쪽 버튼 막대(뒤로·홈)가 화면 끝을 가리지 않게 모든 화면을 막대 위에서 끝낸다
+      builder: (context, child) => ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: SafeArea(top: false, left: false, right: false, child: child!),
+      ),
       home: const HomeScreen(),
     );
   }
