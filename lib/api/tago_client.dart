@@ -8,7 +8,10 @@ import '../models/models.dart';
 
 class TagoException implements Exception {
   final String message;
-  TagoException(this.message);
+
+  /// 키 오류·사용량 초과처럼 다시 시도해도 소용없는 오류
+  final bool isFatal;
+  TagoException(this.message, {this.isFatal = false});
   @override
   String toString() => message;
 }
@@ -107,7 +110,7 @@ class TagoClient {
   Future<List<Map<String, dynamic>>> _get(String path, Map<String, String> params) async {
     final key = _key();
     if (key.isEmpty) {
-      throw TagoException('API 키가 없어요. 설정에서 공공데이터포털 인증키를 입력해 주세요.');
+      throw TagoException('API 키가 없어요. 설정에서 공공데이터포털 인증키를 입력해 주세요.', isFatal: true);
     }
     // 인코딩된 키(%가 들어간 키)는 그대로, 일반 키는 인코딩해서 붙인다.
     final encodedKey = key.contains('%') ? key : Uri.encodeQueryComponent(key);
@@ -117,27 +120,76 @@ class TagoClient {
         .join('&');
     final uri = Uri.parse('$_base/$path?serviceKey=$encodedKey&$query');
 
+    return _hedged(uri);
+  }
+
+  /// 한 번 요청하고 결과를 해석한다. 빈 응답·서버 혼잡은 예외로 던진다.
+  Future<List<Map<String, dynamic>>> _fetchOnce(Uri uri) async {
+    final res = await _http.get(uri).timeout(attemptTimeout);
+    final body = utf8.decode(res.bodyBytes).trim();
+    if (body.isEmpty) throw TagoException('빈 응답');
+    return parseItems(body);
+  }
+
+  /// 한 번 시도할 때 기다리는 최대 시간
+  static const attemptTimeout = Duration(seconds: 8);
+
+  /// 응답이 늦으면 같은 요청을 하나 더 보내는 시간 (먼저 온 답을 쓴다)
+  static const hedgeDelays = [Duration(milliseconds: 1800), Duration(milliseconds: 4000)];
+  static const maxAttempts = 5;
+
+  /// TAGO 서버는 같은 요청도 어떤 때는 1초, 어떤 때는 10초 넘게 걸리거나
+  /// 연결을 끊는다(2026-12-22 측정). 그래서
+  /// - 실패하면 바로 다시 보내고
+  /// - 오래 걸리면 기다리는 동안 하나를 더 보내서 먼저 오는 답을 쓴다.
+  Future<List<Map<String, dynamic>>> _hedged(Uri uri) {
+    final done = Completer<List<Map<String, dynamic>>>();
+    var started = 0;
+    var inFlight = 0;
     Object? lastError;
-    for (var attempt = 0; attempt < 4; attempt++) {
-      if (attempt > 0) {
-        await Future.delayed(Duration(milliseconds: 400 * attempt));
+    final timers = <Timer>[];
+
+    void finishError(Object e) {
+      if (done.isCompleted) return;
+      for (final t in timers) {
+        t.cancel();
       }
-      try {
-        final res = await _http.get(uri).timeout(const Duration(seconds: 10));
-        final body = utf8.decode(res.bodyBytes).trim();
-        if (body.isEmpty) {
-          lastError = TagoException('빈 응답');
-          continue;
-        }
-        return parseItems(body);
-      } on TagoException catch (e) {
-        if (e.message.contains('키')) rethrow; // 키 오류는 재시도해도 소용없다
-        lastError = e;
-      } catch (e) {
-        lastError = e;
-      }
+      done.completeError(e);
     }
-    throw TagoException('버스 정보 서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요. ($lastError)');
+
+    void launch() {
+      if (done.isCompleted || started >= maxAttempts) return;
+      started++;
+      inFlight++;
+      _fetchOnce(uri).then((items) {
+        inFlight--;
+        if (done.isCompleted) return;
+        for (final t in timers) {
+          t.cancel();
+        }
+        done.complete(items);
+      }, onError: (Object e) {
+        inFlight--;
+        if (done.isCompleted) return;
+        lastError = e;
+        if (e is TagoException && e.isFatal) {
+          finishError(e);
+        } else if (started < maxAttempts) {
+          // 짧게 쉬고 바로 다시
+          timers.add(Timer(Duration(milliseconds: 150 * started), launch));
+        } else if (inFlight == 0) {
+          finishError(TagoException('버스 정보 서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요. ($lastError)'));
+        }
+      });
+    }
+
+    launch();
+    for (final d in hedgeDelays) {
+      timers.add(Timer(d, () {
+        if (inFlight > 0) launch();
+      }));
+    }
+    return done.future;
   }
 
   /// TAGO JSON 응답에서 item 목록을 꺼낸다.
@@ -149,7 +201,7 @@ class TagoClient {
       decoded = jsonDecode(body);
     } on FormatException {
       if (body.contains('SERVICE_KEY')) {
-        throw TagoException('API 키가 올바르지 않아요. 설정에서 키를 확인해 주세요.');
+        throw TagoException('API 키가 올바르지 않아요. 설정에서 키를 확인해 주세요.', isFatal: true);
       }
       throw TagoException('응답을 읽지 못했어요');
     }
@@ -160,10 +212,10 @@ class TagoClient {
       final header = err['cmmMsgHeader'];
       final code = header is Map ? '${header['returnReasonCode']}' : '';
       if (code == '30' || code == '31' || code == '32') {
-        throw TagoException('API 키가 올바르지 않거나 아직 등록 중이에요. 설정에서 키를 확인해 주세요.');
+        throw TagoException('API 키가 올바르지 않거나 아직 등록 중이에요. 설정에서 키를 확인해 주세요.', isFatal: true);
       }
       if (code == '22') {
-        throw TagoException('오늘 API 사용 한도를 넘었어요.');
+        throw TagoException('오늘 API 사용 한도를 넘었어요.', isFatal: true);
       }
       throw TagoException('API 오류 ($code)');
     }

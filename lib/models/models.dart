@@ -99,6 +99,16 @@ class Arrival {
     required this.lowFloor,
   });
 
+  Arrival withArrTime(int sec) => Arrival(
+        cityCode: cityCode,
+        routeId: routeId,
+        routeNo: routeNo,
+        routeType: routeType,
+        arrTimeSec: sec < 0 ? 0 : sec,
+        stopsAway: stopsAway,
+        lowFloor: lowFloor,
+      );
+
   factory Arrival.fromTago(Map<String, dynamic> j, String cityCode) => Arrival(
         cityCode: cityCode,
         routeId: asString(j['routeid']),

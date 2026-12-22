@@ -48,44 +48,91 @@ class _StopScreenState extends State<StopScreen> {
 
   void _onFav() => setState(() {});
 
+  /// 도시별 정류장(멤버)마다 받은 도착 정보
+  final Map<String, List<Arrival>> _perMember = {};
+  bool _fromCache = false;
+
+  String _mkey(StopRef s) => '${s.cityCode}:${s.nodeId}';
+
+  void _regroup() {
+    _arrivals = groupArrivals(_perMember.values.expand((e) => e));
+  }
+
   Future<void> _init() async {
-    // 한 도시 정류장만 알고 있으면, 같은 자리의 다른 도시 정류장을 찾아 붙인다.
-    if (_stop.members.length == 1 && _stop.primary.hasCoords) {
-      try {
-        final nearby = await widget.api.nearbyStops(_stop.lat, _stop.lng);
-        final merged = StopMerger.attachCounterpart(_stop, nearby);
-        if (mounted && merged.members.length > 1) {
-          final wasFav = favorites.hasStop(_stop);
-          setState(() => _stop = merged);
-          // 예전 즐겨찾기를 통합 정류장으로 바꿔 둔다
-          if (wasFav) {
-            await favorites.toggleStop(widget.stop);
-            await favorites.toggleStop(merged);
-          }
-        }
-      } catch (_) {
-        // 못 찾아도 원래 정류장 정보는 보여준다
-      }
+    // 1) 최근에 받은 정보가 있으면 바로 보여준다
+    _applyCounterpartFromCache();
+    for (final m in _stop.members) {
+      final cached = ArrivalCache.get(m);
+      if (cached != null) _perMember[_mkey(m)] = cached;
     }
-    await _refresh();
+    if (_perMember.isNotEmpty) {
+      setState(() {
+        _fromCache = true;
+        _regroup();
+      });
+    }
+    // 2) 도착 정보 요청과 "다른 도시 같은 정류장" 찾기를 동시에
+    await Future.wait([_refresh(), _findCounterpart()]);
+  }
+
+  void _applyCounterpartFromCache() {
+    if (_stop.members.length != 1 || !CounterpartCache.has(_stop.primary)) return;
+    final other = CounterpartCache.get(_stop.primary);
+    if (other != null) _stop = MergedStop([..._stop.members, other]);
+  }
+
+  Future<void> _findCounterpart() async {
+    if (_stop.members.length != 1 || !_stop.primary.hasCoords) return;
+    if (CounterpartCache.has(_stop.primary)) return;
+    try {
+      final nearby = await widget.api.nearbyStops(_stop.lat, _stop.lng);
+      final merged = StopMerger.attachCounterpart(_stop, nearby);
+      final other = merged.members.length > 1 ? merged.members.last : null;
+      CounterpartCache.put(_stop.primary, other);
+      if (!mounted || other == null) return;
+      final wasFav = favorites.hasStop(_stop);
+      setState(() => _stop = merged);
+      // 예전 즐겨찾기를 통합 정류장으로 바꿔 둔다
+      if (wasFav) {
+        await favorites.toggleStop(widget.stop);
+        await favorites.toggleStop(merged);
+      }
+      await _fetchMember(other);
+    } catch (_) {
+      // 못 찾아도 원래 정류장 정보는 보여준다
+    }
+  }
+
+  /// 한 도시 정류장의 도착 정보를 받아서, 오는 대로 화면에 반영한다.
+  Future<bool> _fetchMember(StopRef m) async {
+    try {
+      final list = await fetchStopArrivals(widget.api, m);
+      if (!mounted) return true;
+      setState(() {
+        _perMember[_mkey(m)] = list;
+        _regroup();
+        _error = null;
+      });
+      return true;
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+      return false;
+    }
   }
 
   Future<void> _refresh() async {
     if (_loading) return;
     setState(() => _loading = true);
-    try {
-      final grouped = await loadArrivals(widget.api, _stop);
-      if (!mounted) return;
-      setState(() {
-        _arrivals = grouped;
-        _error = null;
+    final ok = await Future.wait(_stop.members.map(_fetchMember));
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      if (ok.any((x) => x)) {
         _updatedAt = DateTime.now();
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = e);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+        _fromCache = false;
+        _error = null;
+      }
+    });
   }
 
   @override
@@ -115,9 +162,11 @@ class _StopScreenState extends State<StopScreen> {
           dense: true,
           leading: const Icon(Icons.place_outlined),
           title: StopCityLine(_stop),
-          subtitle: _updatedAt == null
-              ? null
-              : Text('${_hm(_updatedAt!)} 기준 · 30초마다 자동 새로고침'),
+          subtitle: Text(_updatedAt != null
+              ? '${_hm(_updatedAt!)} 기준 · 30초마다 자동 새로고침'
+              : _fromCache
+                  ? '조금 전 정보예요 · 새로 불러오는 중…'
+                  : '도착 정보 불러오는 중…'),
         ),
         const Divider(height: 1),
         Expanded(child: _body()),
@@ -182,6 +231,7 @@ class _StopScreenState extends State<StopScreen> {
     if (_error != null && _arrivals == null) return ErrorView(_error!, onRetry: _refresh);
     final list = _arrivals;
     if (list == null) return const Center(child: CircularProgressIndicator());
+    if (list.isEmpty && _loading) return const Center(child: CircularProgressIndicator());
     if (list.isEmpty) {
       return RefreshIndicator(
         onRefresh: _refresh,
