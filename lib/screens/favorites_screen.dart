@@ -203,14 +203,12 @@ class _GestureGuide extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => const Padding(
-        padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-        child: IntrinsicHeight(
-          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _GestureTile(Icons.arrow_downward_rounded, '아래로 당기면', '새로고침', Color(0xFF1565C0)),
-            SizedBox(width: 8),
-            _GestureTile(Icons.arrow_back_rounded, '왼쪽으로 밀면', '삭제', Color(0xFFC62828)),
-          ]),
-        ),
+        padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: Row(children: [
+          _GestureTile(Icons.arrow_downward_rounded, '당기면 ', '새로고침', Color(0xFF1565C0)),
+          SizedBox(width: 8),
+          _GestureTile(Icons.arrow_back_rounded, '왼쪽으로 밀면 ', '삭제', Color(0xFFC62828)),
+        ]),
       );
 }
 
@@ -224,30 +222,26 @@ class _GestureTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Expanded(
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
             color: color.withValues(alpha: 0.08),
             border: Border.all(color: color.withValues(alpha: 0.4)),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(8),
           ),
-          child: Row(children: [
-            CircleAvatar(
-              radius: 17,
-              backgroundColor: color,
-              child: Icon(icon, color: Colors.white, size: 22),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(gesture, style: const TextStyle(fontSize: 13)),
-                  Text(result, style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: color)),
-                ],
+          // 글자를 크게 쓰는 폰에서도 한 줄에 들어가게 줄인다
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(children: [
+              Icon(icon, color: color, size: 18),
+              const SizedBox(width: 4),
+              Text.rich(
+                TextSpan(text: gesture, children: [
+                  TextSpan(text: result, style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+                ]),
+                style: const TextStyle(fontSize: 13),
               ),
-            ),
-          ]),
+            ]),
+          ),
         ),
       );
 }
