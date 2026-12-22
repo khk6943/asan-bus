@@ -18,6 +18,9 @@ class City {
 const serverUrl = String.fromEnvironment('SERVER_URL',
     defaultValue: 'https://asan-bus.bus-28875285.workers.dev');
 
+/// GitHub가 앱을 만든 순서 번호. 폰에 어떤 버전이 깔렸는지 확인할 때 쓴다.
+const buildNumber = String.fromEnvironment('BUILD_NUMBER', defaultValue: '개발용');
+
 /// 지도 기본 위치: 아산시청
 const double defaultLat = 36.7898;
 const double defaultLng = 127.0018;

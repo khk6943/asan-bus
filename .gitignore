@@ -50,6 +50,10 @@ app.*.map.json
 # 로컬 비밀값
 *.env
 key.properties
+*.p12
+*.jks
+*.keystore
+APP_SIGNING_KEY*
 
 # 서버
 server/node_modules/
