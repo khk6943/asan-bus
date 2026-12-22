@@ -54,6 +54,7 @@ void main() {
     expect(card, findsOneWidget);
     expect(find.text('신인2통 방죽안'), findsOneWidget);
     expect(find.text('앞차 18:55 출발 · 12월 22일 기준 시간표'), findsOneWidget);
+    expect(find.text('첫차 06:30 · 막차 19:55  (기점 출발)'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

@@ -20,8 +20,8 @@ class Timetables extends ChangeNotifier {
 
   Timetable? of(BusRoute r) => _byRoute[sharedRouteId(r.routeId)];
 
-  // v1은 노선 네 개만 있던 때의 파일
-  Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/timetables_v2.json');
+  // v1은 노선 네 개, v2는 아산만 있던 때의 파일
+  Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/timetables_v3.json');
 
   Future<void> init(TagoClient api) async {
     try {
@@ -45,14 +45,16 @@ class Timetables extends ChangeNotifier {
     if (_loading || at != null && DateTime.now().difference(at) < maxAge) return;
     _loading = true;
     try {
-      final r = await api.timetables(City.asan.code); // 천안 시간표는 아직 없다
+      final both = await Future.wait([for (final c in [City.asan, City.cheonan]) api.timetables(c.code)]);
+      final items = [for (final r in both) ...r.items];
+      final days = both.first.holidays;
       final now = DateTime.now();
-      _set(r.items, r.holidays, now);
+      _set(items, days, now);
       final f = await _file();
       await f.writeAsString(jsonEncode({
         'updatedAt': now.toIso8601String(),
-        'holidays': r.holidays,
-        'items': [for (final t in r.items) t.toJson()],
+        'holidays': days,
+        'items': [for (final t in items) t.toJson()],
       }));
     } catch (_) {
       // 못 받으면 저장된 시간표를 쓰고, 다음에 화면을 열 때 다시 받는다

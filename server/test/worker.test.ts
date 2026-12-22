@@ -54,7 +54,8 @@ test('시간표는 TAGO에 묻지 않고 준다', async () => {
   const r = await get('/v1/timetables?city=34040');
   assert.equal(r.status, 200);
   assert.ok(r.body.items.some((t: any) => t.routeid === 'ASB288000235' && t.times.includes('13:40')));
-  assert.deepEqual((await get('/v1/timetables?city=34010')).body.items, []);
+  const c = await get('/v1/timetables?city=34010');
+  assert.ok(c.body.items.some((t: any) => t.routeid === 'CAB285000001' && t.times.includes('06:20') && t.note));
   assert.equal(calls.length, n);
 });
 

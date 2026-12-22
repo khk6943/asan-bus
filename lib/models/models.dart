@@ -185,6 +185,7 @@ class Timetable {
   final List<String> times; // HH:mm, 이른 순
   final Set<String> weekdayOnly; // 토·일·공휴일에 쉬는 시각
   final Set<String> schoolOnly; // 방학에도 쉬는 시각
+  final String note; // 시간표 화면에 덧붙일 안내
 
   const Timetable({
     required this.routeId,
@@ -193,6 +194,7 @@ class Timetable {
     required this.times,
     this.weekdayOnly = const {},
     this.schoolOnly = const {},
+    this.note = '',
   });
 
   factory Timetable.fromJson(Map<String, dynamic> j) {
@@ -204,6 +206,7 @@ class Timetable {
       times: list('times'),
       weekdayOnly: list('weekday').toSet(),
       schoolOnly: list('school').toSet(),
+      note: asString(j['note']),
     );
   }
 
@@ -214,7 +217,16 @@ class Timetable {
         'times': times,
         'weekday': weekdayOnly.toList(),
         'school': schoolOnly.toList(),
+        'note': note,
       };
+
+  /// 첫차·막차. 새벽 4시 전은 전날 밤에 이어서 다니는 버스로 본다.
+  ({String first, String last})? get span {
+    if (times.isEmpty) return null;
+    final night = times.where((t) => t.compareTo('04:00') < 0);
+    final day = times.where((t) => t.compareTo('04:00') >= 0);
+    return (first: (day.isEmpty ? night : day).first, last: (night.isEmpty ? day : night).last);
+  }
 
   bool _runs(String time, DateTime day, Set<String> holidays) =>
       !weekdayOnly.contains(time) || !isDayOff(day, holidays);

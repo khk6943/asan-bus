@@ -34,4 +34,19 @@ void main() {
     expect(t.justLeft(DateTime.utc(2026, 12, 25, 8, 0), holidays), isNull);
     expect(t.justLeft(DateTime.utc(2026, 12, 22, 9, 30), holidays), isNull);
   });
+
+  test('첫차·막차: 자정을 넘기는 버스는 전날 밤에 이어서 센다', () {
+    Timetable of(List<String> times) => Timetable(routeId: 'R', start: '', checked: '', times: times);
+    expect(t.span, (first: '07:35', last: '08:20'));
+    expect(of(const ['00:30', '03:00', '22:00', '23:30']).span, (first: '22:00', last: '03:00'));
+    expect(of(const []).span, isNull);
+  });
+
+  test('안내 글은 폰에 저장했다 읽어도 남는다', () {
+    final c = Timetable.fromJson(const {
+      'routeid': 'CAB285000001', 'start': '백석농공단지', 'checked': '2026-12-22', 'times': ['06:00'], 'note': '안내',
+    });
+    expect(Timetable.fromJson(c.toJson()).note, '안내');
+    expect(Timetable.fromJson(t.toJson()).note, '');
+  });
 }

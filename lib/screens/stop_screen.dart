@@ -341,6 +341,8 @@ class _StopScreenState extends State<StopScreen> {
     // 정류장별 노선 목록에는 첫차·막차가 없어서 폰에 저장된 노선 목록에서 찾는다
     final times = searchIndex.route(r.cityCode, r.routeId) ?? r;
     final table = timetables.of(r);
+    final first = table?.span?.first ?? times.firstBus;
+    final last = table?.span?.last ?? times.lastBus;
     final now = koreaNow();
     final next = _arrivals != null ? table?.next(now, timetables.holidays) : null;
     final left = table?.justLeft(now, timetables.holidays);
@@ -364,8 +366,8 @@ class _StopScreenState extends State<StopScreen> {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              times.firstBus.isNotEmpty && times.lastBus.isNotEmpty
-                  ? '기점 첫차 ${formatHm(times.firstBus)} · 막차 ${formatHm(times.lastBus)}'
+              first.isNotEmpty && last.isNotEmpty
+                  ? '기점 첫차 ${formatHm(first)} · 막차 ${formatHm(last)}'
                   : r.routeType,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 13),

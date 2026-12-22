@@ -82,6 +82,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
         const SizedBox(height: 14),
         if (nextTime != null) _note('파란색은 다음에 떠나는 버스예요.'),
         if (times.any(table.schoolOnly.contains)) _note('* 표시는 방학에는 쉬는 버스예요.'),
+        if (table.note.isNotEmpty) _note(table.note),
         _note('기점에서 떠나는 시각이에요. 실제 출발은 조금 다를 수 있어요.'),
       ]),
     );

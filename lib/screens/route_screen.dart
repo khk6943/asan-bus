@@ -243,6 +243,9 @@ class _RouteScreenState extends State<RouteScreen> {
     final showInterval = (r.intervalMin ?? 0) > 0 && r.cityCode == City.cheonan.code;
     final reverse = _reverse;
     final table = timetables.of(r);
+    // 천안 쪽 TAGO의 첫차·막차는 옛날 값이 있어서 시간표가 있으면 시간표를 따른다
+    final first = table?.span?.first ?? r.firstBus;
+    final last = table?.span?.last ?? r.lastBus;
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
@@ -273,10 +276,10 @@ class _RouteScreenState extends State<RouteScreen> {
         const SizedBox(height: 4),
         Text(
           [
-            if (r.firstBus.isNotEmpty) '첫차 ${formatHm(r.firstBus)}',
-            if (r.lastBus.isNotEmpty) '막차 ${formatHm(r.lastBus)}',
+            if (first.isNotEmpty) '첫차 ${formatHm(first)}',
+            if (last.isNotEmpty) '막차 ${formatHm(last)}',
           ].join(' · ') +
-              (r.firstBus.isNotEmpty ? '  (기점 출발)' : ''),
+              (first.isNotEmpty ? '  (기점 출발)' : ''),
           style: const TextStyle(fontSize: 14, color: Colors.black87),
         ),
         if (showInterval)
