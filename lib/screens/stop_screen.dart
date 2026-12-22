@@ -342,11 +342,10 @@ class _StopScreenState extends State<StopScreen> {
     final times = searchIndex.route(r.cityCode, r.routeId) ?? r;
     final table = timetables.of(r);
     final now = koreaNow();
-    final next = table?.next(now);
-    final left = table?.justLeft(now);
-    final departs = _arrivals != null && table != null;
-    final status = departs
-        ? (next != null ? '$next 기점 출발 예정' : '오늘 기점 출발 끝')
+    final next = _arrivals != null ? table?.next(now, timetables.holidays) : null;
+    final left = table?.justLeft(now, timetables.holidays);
+    final status = next != null
+        ? '${next.label} 출발 대기'
         : _arrivals != null
             ? '지금 오는 버스 없음'
             : _error != null
@@ -355,8 +354,8 @@ class _StopScreenState extends State<StopScreen> {
     return ListTile(
       leading: RouteNoBadge(r.routeNo, r.routeType),
       title: Text(status,
-          style: departs && next != null
-              ? const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1565C0))
+          style: next != null
+              ? const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF1565C0))
               : const TextStyle(fontSize: 15, color: Colors.black54)),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _direction(r),
@@ -365,9 +364,7 @@ class _StopScreenState extends State<StopScreen> {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              table != null
-                  ? '기점 첫차 ${table.times.first} · 막차 ${table.times.last}'
-                  : times.firstBus.isNotEmpty && times.lastBus.isNotEmpty
+              times.firstBus.isNotEmpty && times.lastBus.isNotEmpty
                   ? '기점 첫차 ${formatHm(times.firstBus)} · 막차 ${formatHm(times.lastBus)}'
                   : r.routeType,
               overflow: TextOverflow.ellipsis,
@@ -375,9 +372,13 @@ class _StopScreenState extends State<StopScreen> {
             ),
           ),
         ]),
-        if (departs)
+        if (next != null)
           Text(
-            [if (left != null) '앞차 $left 출발', '${formatChecked(table.checked)} 기준 시간표'].join(' · '),
+            [
+              if (left != null) '앞차 $left 출발',
+              if (next.schoolOnly) '방학에는 쉬어요',
+              '${formatChecked(table!.checked)} 기준 시간표',
+            ].join(' · '),
             style: const TextStyle(fontSize: 12, color: Colors.grey),
           ),
       ]),

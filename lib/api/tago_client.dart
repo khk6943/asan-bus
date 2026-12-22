@@ -52,8 +52,10 @@ class TagoClient {
       (await _get('stop-routes', cityCode, {'node': nodeId})).items.map((j) => BusRoute.fromTago(j, cityCode)).toList();
 
   /// 기점 출발 시간표가 있는 노선들
-  Future<List<Timetable>> timetables(String cityCode) async =>
-      (await _get('timetables', cityCode)).items.map((j) => Timetable.fromJson(j, cityCode)).toList();
+  Future<({List<Timetable> items, List<String> holidays})> timetables(String cityCode) async {
+    final r = await _get('timetables', cityCode);
+    return (items: r.items.map(Timetable.fromJson).toList(), holidays: r.holidays);
+  }
 
   Future<BusRoute?> routeInfo(String cityCode, String routeId) async {
     final items = (await _get('route', cityCode, {'route': routeId})).items;
@@ -104,7 +106,8 @@ class ServerReply {
   final int age;
   final bool stale;
   final List<Map<String, dynamic>> items;
-  const ServerReply(this.age, this.stale, this.items);
+  final List<String> holidays; // 시간표에만 있다
+  const ServerReply(this.age, this.stale, this.items, [this.holidays = const []]);
 
   factory ServerReply.parse(String body) {
     try {
@@ -113,6 +116,7 @@ class ServerReply {
         j['age'] as int,
         j['stale'] as bool,
         (j['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+        (j['holidays'] as List? ?? const []).cast<String>(),
       );
     } catch (_) {
       throw TagoException('응답을 읽지 못했어요');

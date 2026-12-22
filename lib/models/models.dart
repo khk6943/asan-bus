@@ -179,34 +179,88 @@ class BusRoute {
 
 /// 한 노선(한 방향)이 기점에서 떠나는 시각.
 class Timetable {
-  final String cityCode;
   final String routeId;
+  final String start; // 떠나는 곳
   final String checked; // 확인한 날 yyyy-MM-dd
   final List<String> times; // HH:mm, 이른 순
+  final Set<String> weekdayOnly; // 토·일·공휴일에 쉬는 시각
+  final Set<String> schoolOnly; // 방학에도 쉬는 시각
 
-  const Timetable({required this.cityCode, required this.routeId, required this.checked, required this.times});
+  const Timetable({
+    required this.routeId,
+    required this.start,
+    required this.checked,
+    required this.times,
+    this.weekdayOnly = const {},
+    this.schoolOnly = const {},
+  });
 
-  factory Timetable.fromJson(Map<String, dynamic> j, String cityCode) => Timetable(
-        cityCode: cityCode,
-        routeId: asString(j['routeid']),
-        checked: asString(j['checked']),
-        times: (j['times'] as List).map(asString).toList(),
-      );
+  factory Timetable.fromJson(Map<String, dynamic> j) {
+    List<String> list(String key) => (j[key] as List? ?? const []).map(asString).toList();
+    return Timetable(
+      routeId: asString(j['routeid']),
+      start: asString(j['start']),
+      checked: asString(j['checked']),
+      times: list('times'),
+      weekdayOnly: list('weekday').toSet(),
+      schoolOnly: list('school').toSet(),
+    );
+  }
 
-  Map<String, dynamic> toJson() => {'cityCode': cityCode, 'routeid': routeId, 'checked': checked, 'times': times};
+  Map<String, dynamic> toJson() => {
+        'routeid': routeId,
+        'start': start,
+        'checked': checked,
+        'times': times,
+        'weekday': weekdayOnly.toList(),
+        'school': schoolOnly.toList(),
+      };
 
-  /// [now](한국 시각) 뒤에 처음 떠나는 시각. 오늘 더 없으면 null.
-  String? next(DateTime now) => times.where((t) => t.compareTo(_hm(now)) >= 0).firstOrNull;
+  bool _runs(String time, DateTime day, Set<String> holidays) =>
+      !weekdayOnly.contains(time) ||
+      day.weekday <= DateTime.friday && !holidays.contains(day.toIso8601String().substring(0, 10));
+
+  /// [now](한국 시각) 뒤에 처음 떠나는 버스. 오늘 더 없으면 다음에 다니는 날의 첫 버스.
+  Departure? next(DateTime now, Set<String> holidays) {
+    for (var d = 0; d <= 14; d++) {
+      final day = DateTime.utc(now.year, now.month, now.day + d);
+      for (final t in times) {
+        if (d == 0 && t.compareTo(_hm(now)) < 0 || !_runs(t, day, holidays)) continue;
+        return Departure(t, day, d, schoolOnly.contains(t));
+      }
+    }
+    return null;
+  }
 
   /// 최근 1시간 안에 떠난 시각. 아직 도착 정보에 안 잡힌 버스가 있을 수 있다.
-  String? justLeft(DateTime now) {
+  String? justLeft(DateTime now, Set<String> holidays) {
     int min(String t) => int.parse(t.substring(0, 2)) * 60 + int.parse(t.substring(3));
     final at = min(_hm(now));
-    return times.where((t) => min(t) < at && at - min(t) <= 60).lastOrNull;
+    return times.where((t) => min(t) < at && at - min(t) <= 60 && _runs(t, now, holidays)).lastOrNull;
   }
 
   static String _hm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+}
+
+/// 기점에서 다음에 떠날 버스
+class Departure {
+  final String time; // HH:mm
+  final DateTime day;
+  final int daysLater; // 0: 오늘
+  final bool schoolOnly;
+  const Departure(this.time, this.day, this.daysLater, this.schoolOnly);
+
+  /// `19시 55분`, `내일 06시 30분`, `월요일 07시 30분`
+  String get label {
+    final when = switch (daysLater) {
+      0 => '',
+      1 => '내일 ',
+      < 7 => '${'월화수목금토일'[day.weekday - 1]}요일 ',
+      _ => '${day.month}월 ${day.day}일 ',
+    };
+    return '$when${time.substring(0, 2)}시 ${time.substring(3)}분';
+  }
 }
 
 /// 노선이 지나는 정류장 (순서 포함).

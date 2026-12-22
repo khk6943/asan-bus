@@ -45,25 +45,25 @@ void main() {
     koreaNow = realKoreaNow;
   });
 
-  testWidgets('오는 버스가 없으면 시간표의 다음 기점 출발을 보여준다', (tester) async {
+  testWidgets('오는 버스가 없으면 다음 출발 대기 시각을 보여준다', (tester) async {
     timetables.setForTest(const [
-      Timetable(cityCode: '34040', routeId: 'ASB288000235', checked: '2026-12-22', times: ['09:40', '13:40', '17:40', '21:20']),
+      Timetable(routeId: 'ASB288000235', start: '성환터미널', checked: '2026-12-22', times: ['09:40', '13:40', '17:40', '21:20']),
     ]);
     koreaNow = () => DateTime.utc(2026, 12, 22, 12, 45);
     await open(tester, 'T3', []);
-    expect(find.text('13:40 기점 출발 예정'), findsOneWidget);
+    expect(find.text('13시 40분 출발 대기'), findsOneWidget);
     expect(find.text('12월 22일 기준 시간표'), findsOneWidget);
     expect(find.text('지금 오는 버스 없음'), findsOneWidget); // 시간표가 없는 240번
 
     // 방금 떠난 버스가 있으면 함께 알려준다
     koreaNow = () => DateTime.utc(2026, 12, 22, 13, 50);
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('17:40 기점 출발 예정'), findsOneWidget);
+    expect(find.text('17시 40분 출발 대기'), findsOneWidget);
     expect(find.text('앞차 13:40 출발 · 12월 22일 기준 시간표'), findsOneWidget);
 
     koreaNow = () => DateTime.utc(2026, 12, 22, 23, 0);
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('오늘 기점 출발 끝'), findsOneWidget);
+    expect(find.text('내일 09시 40분 출발 대기'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

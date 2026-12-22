@@ -1,15 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { TIMETABLES } from '../src/timetables.ts';
+import { HOLIDAYS, TIMETABLES } from '../src/timetables.ts';
+
+const asan = (id: string) => TIMETABLES['34040'].find((t) => t.routeid === `ASB${id}`)!;
 
 test('시간표: 시각 형식이 맞고 이른 순이며, 노선이 겹치지 않는다', () => {
   for (const list of Object.values(TIMETABLES)) {
     assert.equal(new Set(list.map((t) => t.routeid)).size, list.length);
     for (const t of list) {
+      assert.match(t.routeid, /^ASB\d{9}$/);
       assert.match(t.checked, /^\d{4}-\d\d-\d\d$/);
-      assert.ok(t.times.length > 0);
+      assert.ok(t.start && t.times.length > 0);
       for (const x of t.times) assert.match(x, /^([01]\d|2[0-3]):[0-5]\d$/);
       assert.deepEqual(t.times, [...new Set(t.times)].sort(), t.routeid);
     }
   }
+});
+
+test('평일만, 방학에도 쉬는 시각 표시', () => {
+  assert.deepEqual(asan('288000223').school, ['07:35']);
+  assert.deepEqual(asan('288000223').weekday, ['07:35']);
+  assert.deepEqual(asan('288000014').weekday, ['07:30']);
+  assert.equal(asan('288000014').school, undefined);
+  assert.equal(asan('288001033').weekday, undefined);
+});
+
+test('공휴일은 날짜순이고 겹치지 않는다', () => {
+  assert.deepEqual(HOLIDAYS, [...new Set(HOLIDAYS)].sort());
 });

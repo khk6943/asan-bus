@@ -7,28 +7,32 @@ import 'package:path_provider/path_provider.dart';
 import '../api/tago_client.dart';
 import '../config.dart';
 import '../models/models.dart';
+import 'arrival_loader.dart' show sharedRouteId;
 
 /// 기점 출발 시간표. 서버에서 하루에 한 번 받아 폰에 저장해 둔다.
 class Timetables extends ChangeNotifier {
   static const maxAge = Duration(days: 1);
 
   Map<String, Timetable> _byRoute = {};
+  Set<String> holidays = {};
   DateTime? _updatedAt;
   bool _loading = false;
 
-  Timetable? of(BusRoute r) => _byRoute[r.key];
+  Timetable? of(BusRoute r) => _byRoute[sharedRouteId(r.routeId)];
 
-  Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/timetables_v1.json');
+  // v1은 노선 네 개만 있던 때의 파일
+  Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/timetables_v2.json');
 
   Future<void> init(TagoClient api) async {
     try {
       final f = await _file();
       if (await f.exists()) {
         final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-        _set([
-          for (final t in j['items'] as List)
-            Timetable.fromJson(Map<String, dynamic>.from(t as Map), t['cityCode'] as String)
-        ], DateTime.parse(j['updatedAt'] as String));
+        _set(
+          [for (final t in j['items'] as List) Timetable.fromJson(Map<String, dynamic>.from(t as Map))],
+          (j['holidays'] as List).cast<String>(),
+          DateTime.parse(j['updatedAt'] as String),
+        );
       }
     } catch (_) {
       // 깨진 파일이면 새로 받는다
@@ -41,28 +45,32 @@ class Timetables extends ChangeNotifier {
     if (_loading || at != null && DateTime.now().difference(at) < maxAge) return;
     _loading = true;
     try {
-      final all = await Future.wait(City.all.map((c) => api.timetables(c.code)));
-      final items = all.expand((e) => e).toList();
+      final r = await api.timetables(City.asan.code); // 천안 시간표는 아직 없다
       final now = DateTime.now();
-      _set(items, now);
+      _set(r.items, r.holidays, now);
       final f = await _file();
-      await f.writeAsString(
-          jsonEncode({'updatedAt': now.toIso8601String(), 'items': [for (final t in items) t.toJson()]}));
+      await f.writeAsString(jsonEncode({
+        'updatedAt': now.toIso8601String(),
+        'holidays': r.holidays,
+        'items': [for (final t in r.items) t.toJson()],
+      }));
     } catch (_) {
-      // 못 받으면 저장된 시간표를 쓰고, 다음에 정류장을 열 때 다시 받는다
+      // 못 받으면 저장된 시간표를 쓰고, 다음에 화면을 열 때 다시 받는다
     } finally {
       _loading = false;
     }
   }
 
-  void _set(List<Timetable> items, DateTime at) {
-    _byRoute = {for (final t in items) '${t.cityCode}:${t.routeId}': t};
+  void _set(List<Timetable> items, List<String> days, DateTime at) {
+    _byRoute = {for (final t in items) sharedRouteId(t.routeId): t};
+    holidays = days.toSet();
     _updatedAt = at;
     notifyListeners();
   }
 
   @visibleForTesting
-  void setForTest(List<Timetable> items) => _set(items, DateTime.now());
+  void setForTest(List<Timetable> items, [List<String> holidays = const []]) =>
+      _set(items, holidays, DateTime.now());
 }
 
 final timetables = Timetables();

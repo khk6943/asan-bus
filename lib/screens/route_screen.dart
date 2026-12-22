@@ -10,6 +10,7 @@ import '../config.dart';
 import '../models/models.dart';
 import '../services/favorites.dart';
 import '../services/search_index.dart';
+import '../services/timetables.dart';
 import '../widgets/common.dart';
 import '../widgets/refresh_strip.dart';
 import 'stop_screen.dart';
@@ -37,6 +38,7 @@ class _RouteScreenState extends State<RouteScreen> {
   late BusRoute _route = widget.route;
   List<RouteStop>? _stops;
   List<BusLocation> _buses = [];
+  bool _busesKnown = false; // 버스 위치를 한 번이라도 받았는지
   Object? _error;
   bool _loadingBuses = false;
   bool _showMap = false;
@@ -48,6 +50,8 @@ class _RouteScreenState extends State<RouteScreen> {
   void initState() {
     super.initState();
     favorites.addListener(_onChange);
+    timetables.addListener(_onChange);
+    timetables.refreshIfOld(widget.api);
     _load();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_loadingBuses) return;
@@ -60,6 +64,7 @@ class _RouteScreenState extends State<RouteScreen> {
   void dispose() {
     _ticker?.cancel();
     favorites.removeListener(_onChange);
+    timetables.removeListener(_onChange);
     _scroll.dispose();
     super.dispose();
   }
@@ -91,7 +96,11 @@ class _RouteScreenState extends State<RouteScreen> {
     setState(() => _loadingBuses = true);
     try {
       void show(List<BusLocation> buses) {
-        if (mounted) setState(() => _buses = buses);
+        if (!mounted) return;
+        setState(() {
+          _buses = buses;
+          _busesKnown = true;
+        });
       }
 
       show(await widget.api.busLocations(_route.cityCode, _route.routeId, onStale: show));
@@ -211,6 +220,7 @@ class _RouteScreenState extends State<RouteScreen> {
           loading: _loadingBuses,
           color: routeColor(_route.routeType),
         ),
+        ?_departureCard(),
         Expanded(
           child: _error != null
               ? ErrorView(_error!, onRetry: _load)
@@ -269,6 +279,48 @@ class _RouteScreenState extends State<RouteScreen> {
                     context, MaterialPageRoute(builder: (_) => RouteScreen(route: reverse, api: widget.api))),
           ),
         ]),
+      ]),
+    );
+  }
+
+  /// 올 버스가 없으면 기점에서 언제 떠나는지 크게 보여준다.
+  /// 정류장에서 들어왔으면 그 정류장을 아직 안 지난 버스만 "올 버스"로 본다.
+  Widget? _departureCard() {
+    final stops = _stops;
+    final table = timetables.of(_route);
+    if (!_busesKnown || stops == null || table == null) return null;
+    final here = stops.where((s) => widget.highlightNodeIds.contains(s.stop.nodeId)).lastOrNull;
+    if (_buses.any((b) => here == null || b.nodeOrder <= here.order)) return null;
+    final now = koreaNow();
+    final next = table.next(now, timetables.holidays);
+    if (next == null) return null;
+    final left = table.justLeft(now, timetables.holidays);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE3F2FD),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF90CAF9)),
+      ),
+      child: Column(children: [
+        Text('출발 대기 : ${next.label}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold, color: Color(0xFF1565C0))),
+        const SizedBox(height: 2),
+        Text(table.start,
+            textAlign: TextAlign.center, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 4),
+        Text(
+          [
+            if (left != null) '앞차 $left 출발',
+            if (next.schoolOnly) '방학에는 쉬어요',
+            '${formatChecked(table.checked)} 기준 시간표',
+          ].join(' · '),
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 12, color: Colors.black54),
+        ),
       ]),
     );
   }
