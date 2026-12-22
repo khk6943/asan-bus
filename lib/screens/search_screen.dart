@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/tago_client.dart';
 import '../config.dart';
 import '../models/models.dart';
 import '../services/recent_searches.dart';
+import '../services/search_index.dart';
 import '../services/stop_merger.dart';
 import '../widgets/common.dart';
 import 'route_screen.dart';
@@ -63,6 +66,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
   bool _loading = false;
   List<String> _recent = [];
   int _searchId = 0;
+  Timer? _debounce;
 
   @override
   void initState() {
@@ -74,6 +78,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _tabs.dispose();
     _controller.dispose();
     super.dispose();
@@ -81,11 +86,56 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
 
   bool get _hasResults => _stops != null || _routes != null;
 
-  Future<void> _search([String? text]) async {
+  /// 글자를 칠 때마다: 폰에 저장된 목록에서 바로 찾는다 (없으면 잠시 뒤 서버에서)
+  void _onChanged(String text) {
+    _debounce?.cancel();
+    final q = text.trim();
+    if (q.isEmpty) {
+      setState(() {
+        _stops = null;
+        _routes = null;
+        _error = null;
+        _loading = false;
+      });
+      return;
+    }
+    if (searchIndex.ready) {
+      _searchId++;
+      setState(() {
+        _loading = false;
+        _error = null;
+        _routes = RegExp(r'\d').hasMatch(q) ? searchIndex.searchRoutes(q) : <BusRoute>[];
+        _stops = searchIndex.searchStops(q);
+      });
+      _pickTab(q);
+    } else {
+      setState(() {});
+      _debounce = Timer(const Duration(milliseconds: 600), () => _search(q, true));
+    }
+  }
+
+  void _pickTab(String q) {
+    final isNumber = RegExp(r'^\d+$').hasMatch(q);
+    final routes = _routes ?? const [], stops = _stops ?? const [];
+    if (isNumber && routes.isNotEmpty && stops.isEmpty) _tabs.animateTo(1);
+    if (!isNumber && stops.isNotEmpty && routes.isEmpty) _tabs.animateTo(0);
+  }
+
+  Future<void> _remember(String q) async {
+    final recent = await RecentSearches.add(q);
+    if (mounted) setState(() => _recent = recent);
+  }
+
+  Future<void> _search([String? text, bool live = false]) async {
     final q = (text ?? _controller.text).trim();
     if (q.isEmpty) return;
-    if (text != null) _controller.text = text;
-    FocusScope.of(context).unfocus();
+    if (text != null && !live) _controller.text = text;
+    if (!live) FocusScope.of(context).unfocus();
+    if (searchIndex.ready) {
+      _onChanged(q);
+      if (!live) await _remember(q);
+      return;
+    }
     final id = ++_searchId;
     setState(() {
       _loading = true;
@@ -94,7 +144,6 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
       _routes = null;
     });
 
-    final isNumber = RegExp(r'^\d+$').hasMatch(q);
     List<BusRoute> routes = [];
     List<MergedStop> stops = [];
     Object? routeErr, stopErr;
@@ -118,18 +167,16 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     ]);
 
     if (!mounted || id != _searchId) return;
-    final recent = await RecentSearches.add(q);
-    if (!mounted) return;
+    if (!live) await _remember(q);
+    if (!mounted || id != _searchId) return;
     setState(() {
       _loading = false;
-      _recent = recent;
       _routes = routes;
       _stops = stops;
       if (routes.isEmpty && stops.isEmpty) _error = routeErr ?? stopErr;
     });
     // 숫자만 입력하면 보통 버스 번호를 찾는 것이므로 결과가 있는 쪽 탭으로
-    if (isNumber && routes.isNotEmpty && stops.isEmpty) _tabs.animateTo(1);
-    if (!isNumber && stops.isNotEmpty && routes.isEmpty) _tabs.animateTo(0);
+    _pickTab(q);
   }
 
   static List<BusRoute> _sortRoutes(List<BusRoute> routes, String q) => routes
@@ -158,7 +205,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
             style: const TextStyle(color: Colors.black87, fontSize: 15),
             cursorColor: const Color(0xFF1E88E5),
             onSubmitted: (_) => _search(),
-            onChanged: (_) => setState(() {}),
+            onChanged: _onChanged,
             decoration: InputDecoration(
               hintText: '버스 번호, 정류장 이름 검색',
               hintStyle: const TextStyle(color: Colors.grey),
@@ -168,12 +215,10 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
                   ? null
                   : IconButton(
                       icon: const Icon(Icons.cancel, color: Colors.grey, size: 20),
-                      onPressed: () => setState(() {
+                      onPressed: () {
                         _controller.clear();
-                        _stops = null;
-                        _routes = null;
-                        _error = null;
-                      }),
+                        _onChanged('');
+                      },
                     ),
             ),
           ),
@@ -199,7 +244,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
       _allTab(routes, stops),
       routes.isEmpty
           ? const EmptyView('찾는 버스가 없어요')
-          : ListView(children: [for (final r in routes) routeTile(context, r, widget.api)]),
+          : ListView(children: [for (final r in routes) _routeTile(r)]),
       stops.isEmpty
           ? const EmptyView('찾는 정류장이 없어요')
           : ListView(children: [for (final s in stops) _stopTile(s)]),
@@ -209,10 +254,10 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
   Widget _allTab(List<BusRoute> routes, List<MergedStop> stops) {
     if (routes.isEmpty && stops.isEmpty) return const EmptyView('검색 결과가 없어요');
     const preview = 5;
-    return ListView(children: [
+    return ListView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: [
       if (routes.isNotEmpty) ...[
         _sectionHeader('버스', routes.length, () => _tabs.animateTo(1), routes.length > preview),
-        for (final r in routes.take(preview)) routeTile(context, r, widget.api),
+        for (final r in routes.take(preview)) _routeTile(r),
       ],
       if (stops.isNotEmpty) ...[
         _sectionHeader('정류장', stops.length, () => _tabs.animateTo(2), stops.length > preview),
@@ -230,17 +275,49 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
         ]),
       );
 
+  Widget _routeTile(BusRoute r) => GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTapDown: (_) => _remember(_controller.text.trim()),
+        child: routeTile(context, r, widget.api),
+      );
+
   Widget _stopTile(MergedStop s) => ListTile(
         leading: const CircleAvatar(
           radius: 18,
           backgroundColor: Color(0xFFE3F2FD),
           child: Icon(Icons.signpost_rounded, color: Color(0xFF1E88E5), size: 20),
         ),
-        title: Text(s.name),
+        title: _highlight(s.name, _controller.text),
         subtitle: Padding(padding: const EdgeInsets.only(top: 4), child: StopCityLine(s)),
-        onTap: () => Navigator.push(
-            context, MaterialPageRoute(builder: (_) => StopScreen(stop: s, api: widget.api))),
+        onTap: () {
+          _remember(_controller.text.trim());
+          Navigator.push(context, MaterialPageRoute(builder: (_) => StopScreen(stop: s, api: widget.api)));
+        },
       );
+
+  /// 입력한 글자와 맞는 부분을 파랗게 (공백 무시)
+  static Widget _highlight(String name, String query) {
+    final q = SearchIndex.normalize(query);
+    if (q.isEmpty) return Text(name);
+    // 공백을 뺀 이름에서 찾은 위치를 원래 이름 위치로 바꾼다
+    final map = <int>[];
+    final buf = StringBuffer();
+    for (var i = 0; i < name.length; i++) {
+      if (name[i].trim().isEmpty) continue;
+      map.add(i);
+      buf.write(name[i].toLowerCase());
+    }
+    final idx = buf.toString().indexOf(q);
+    if (idx < 0) return Text(name);
+    final start = map[idx], end = map[idx + q.length - 1] + 1;
+    return Text.rich(TextSpan(children: [
+      TextSpan(text: name.substring(0, start)),
+      TextSpan(
+          text: name.substring(start, end),
+          style: const TextStyle(color: Color(0xFF1E88E5), fontWeight: FontWeight.bold)),
+      TextSpan(text: name.substring(end)),
+    ]));
+  }
 
   Widget _recentList() {
     if (_recent.isEmpty) {

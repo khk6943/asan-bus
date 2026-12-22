@@ -9,6 +9,7 @@ import 'screens/settings_screen.dart';
 import 'services/alarms.dart';
 import 'services/favorites.dart';
 import 'services/notifier.dart';
+import 'services/search_index.dart';
 import 'widgets/alarm_banner.dart';
 
 Future<void> main() async {
@@ -95,6 +96,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   void initState() {
     super.initState();
     alarms.api = _api;
+    searchIndex.init(_api); // 검색 목록 (뒤에서)
   }
 
   @override
@@ -106,6 +108,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   Future<void> _openSettings() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
     setState(() {});
+    if (!searchIndex.ready) searchIndex.init(_api);
   }
 
   @override

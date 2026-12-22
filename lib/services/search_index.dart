@@ -1,0 +1,181 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../api/tago_client.dart';
+import '../config.dart';
+import '../models/models.dart';
+import 'stop_merger.dart';
+
+/// 아산·천안의 모든 정류장·노선 목록을 폰에 저장해 두고, 글자를 칠 때마다 바로 찾는다.
+///
+/// 목록은 처음 실행할 때 한 번 받고(약 10초, 뒤에서), 7일마다 새로 받는다.
+class SearchIndex extends ChangeNotifier {
+  static const _fileName = 'search_index_v1.json';
+  static const maxAge = Duration(days: 7);
+
+  List<StopRef> _stops = [];
+  List<BusRoute> _routes = [];
+  List<String> _stopKeys = []; // 공백 뺀 이름
+  DateTime? updatedAt;
+  bool loading = false;
+
+  bool get ready => _stops.isNotEmpty;
+
+  Future<File> _file() async {
+    final dir = await getApplicationSupportDirectory();
+    return File('${dir.path}/$_fileName');
+  }
+
+  Future<void> init(TagoClient api) async {
+    try {
+      final f = await _file();
+      if (await f.exists()) {
+        _decode(await f.readAsString());
+        notifyListeners();
+      }
+    } catch (_) {
+      // 깨진 파일이면 새로 받는다
+    }
+    final stale = updatedAt == null || DateTime.now().difference(updatedAt!) > maxAge;
+    if (stale) await refresh(api);
+  }
+
+  Future<void> refresh(TagoClient api) async {
+    if (loading || !ApiKeyStore.hasKey) return;
+    loading = true;
+    notifyListeners();
+    try {
+      final stops = <StopRef>[];
+      final routes = <BusRoute>[];
+      var complete = true;
+      for (final c in City.all) {
+        try {
+          stops.addAll(await api.allStops(c.code));
+        } catch (_) {
+          complete = false;
+          stops.addAll(_stops.where((s) => s.cityCode == c.code)); // 예전 것 유지
+        }
+        try {
+          routes.addAll(await api.allRoutes(c.code));
+        } catch (_) {
+          complete = false;
+          routes.addAll(_routes.where((r) => r.cityCode == c.code));
+        }
+      }
+      if (stops.isEmpty) return;
+      // 일부만 받았으면 다음 실행 때 다시 받도록 오래된 것으로 표시
+      _set(stops, routes, complete ? DateTime.now() : DateTime.now().subtract(maxAge * 2));
+      final f = await _file();
+      await f.writeAsString(_encode());
+    } catch (_) {
+      // 실패하면 예전 목록(또는 서버 검색)을 쓴다
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  void _set(List<StopRef> stops, List<BusRoute> routes, DateTime at) {
+    _stops = stops;
+    _routes = routes;
+    _stopKeys = stops.map((s) => normalize(s.name)).toList();
+    updatedAt = at;
+  }
+
+  String _encode() => jsonEncode({
+        'updatedAt': updatedAt!.toIso8601String(),
+        'stops': [for (final s in _stops) [s.cityCode, s.nodeId, s.nodeNo, s.name, s.lat, s.lng]],
+        'routes': [
+          for (final r in _routes)
+            [r.cityCode, r.routeId, r.routeNo, r.routeType, r.startStop, r.endStop, r.firstBus, r.lastBus]
+        ],
+      });
+
+  void _decode(String text) {
+    final j = jsonDecode(text) as Map<String, dynamic>;
+    final stops = [
+      for (final s in j['stops'] as List)
+        StopRef(
+          cityCode: s[0] as String,
+          nodeId: s[1] as String,
+          nodeNo: s[2] as String,
+          name: s[3] as String,
+          lat: (s[4] as num).toDouble(),
+          lng: (s[5] as num).toDouble(),
+        )
+    ];
+    final routes = [
+      for (final r in j['routes'] as List)
+        BusRoute(
+          cityCode: r[0] as String,
+          routeId: r[1] as String,
+          routeNo: r[2] as String,
+          routeType: r[3] as String,
+          startStop: r[4] as String,
+          endStop: r[5] as String,
+          firstBus: r[6] as String,
+          lastBus: r[7] as String,
+        )
+    ];
+    _set(stops, routes, DateTime.parse(j['updatedAt'] as String));
+  }
+
+  @visibleForTesting
+  void setForTest(List<StopRef> stops, List<BusRoute> routes) => _set(stops, routes, DateTime.now());
+
+  static String normalize(String s) => s.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+
+  /// 이름 일부(공백 무시) 또는 정류장 번호 앞자리로 찾는다.
+  List<MergedStop> searchStops(String query, {int limit = 80}) {
+    final q = normalize(query);
+    if (q.isEmpty) return const [];
+    final isNumber = RegExp(r'^\d+$').hasMatch(q);
+    final hits = <(int, StopRef)>[];
+    for (var i = 0; i < _stops.length; i++) {
+      final key = _stopKeys[i];
+      final idx = key.indexOf(q);
+      if (idx >= 0) {
+        hits.add((idx == 0 ? 0 : 1, _stops[i]));
+      } else if (isNumber && _stops[i].nodeNo.startsWith(q)) {
+        hits.add((2, _stops[i]));
+      }
+    }
+    hits.sort((a, b) {
+      if (a.$1 != b.$1) return a.$1 - b.$1;
+      final l = a.$2.name.length - b.$2.name.length;
+      return l != 0 ? l : a.$2.name.compareTo(b.$2.name);
+    });
+    final merged = StopMerger.merge(hits.take(limit * 2).map((h) => h.$2).toList());
+    return merged.take(limit).toList();
+  }
+
+  /// 버스 번호 일부로 찾는다. 같은 번호가 앞에, 그 다음 그 번호로 시작하는 것.
+  List<BusRoute> searchRoutes(String query, {int limit = 80}) {
+    final q = normalize(query);
+    if (q.isEmpty) return const [];
+    final hits = <(int, BusRoute)>[];
+    for (final r in _routes) {
+      final no = normalize(r.routeNo);
+      if (no == q) {
+        hits.add((0, r));
+      } else if (no.startsWith(q)) {
+        hits.add((1, r));
+      } else if (no.contains(q)) {
+        hits.add((2, r));
+      }
+    }
+    hits.sort((a, b) {
+      if (a.$1 != b.$1) return a.$1 - b.$1;
+      final l = a.$2.routeNo.length - b.$2.routeNo.length;
+      if (l != 0) return l;
+      final c = a.$2.routeNo.compareTo(b.$2.routeNo);
+      return c != 0 ? c : a.$2.cityCode.compareTo(b.$2.cityCode);
+    });
+    return hits.take(limit).map((h) => h.$2).toList();
+  }
+}
+
+final searchIndex = SearchIndex();

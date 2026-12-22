@@ -42,6 +42,20 @@ class TagoClient {
     return items.map((j) => StopRef.fromTago(j, cityCode: cityCode)).toList();
   }
 
+  /// 도시의 모든 정류장 (검색 목록용, 약 2,500개)
+  Future<List<StopRef>> allStops(String cityCode) async {
+    final items = await _get('BusSttnInfoInqireService/getSttnNoList',
+        {'cityCode': cityCode, 'numOfRows': '10000', 'pageNo': '1'}, bulk: true);
+    return items.map((j) => StopRef.fromTago(j, cityCode: cityCode)).toList();
+  }
+
+  /// 도시의 모든 노선 (검색 목록용, 약 300개)
+  Future<List<BusRoute>> allRoutes(String cityCode) async {
+    final items = await _get('BusRouteInfoInqireService/getRouteNoList',
+        {'cityCode': cityCode, 'numOfRows': '2000', 'pageNo': '1'}, bulk: true);
+    return items.map((j) => BusRoute.fromTago(j, cityCode)).toList();
+  }
+
   /// 좌표 주변 정류장 (아산·천안만 남긴다)
   Future<List<StopRef>> nearbyStops(double lat, double lng) async {
     final items = await _get('BusSttnInfoInqireService/getCrdntPrxmtSttnList', {
@@ -107,7 +121,9 @@ class TagoClient {
 
   // ───────── 공통 ─────────
 
-  Future<List<Map<String, dynamic>>> _get(String path, Map<String, String> params) async {
+  /// [bulk]: 전체 목록처럼 큰 요청. 중복 요청 없이 오래 기다리고 몇 번만 다시 시도한다.
+  Future<List<Map<String, dynamic>>> _get(String path, Map<String, String> params,
+      {bool bulk = false}) async {
     final key = _key();
     if (key.isEmpty) {
       throw TagoException('API 키가 없어요. 설정에서 공공데이터포털 인증키를 입력해 주세요.', isFatal: true);
@@ -120,12 +136,29 @@ class TagoClient {
         .join('&');
     final uri = Uri.parse('$_base/$path?serviceKey=$encodedKey&$query');
 
+    if (bulk) return _bulk(uri);
     return _hedged(uri);
   }
 
+  Future<List<Map<String, dynamic>>> _bulk(Uri uri) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 6; attempt++) {
+      if (attempt > 0) await Future.delayed(Duration(milliseconds: 700 * attempt));
+      try {
+        return await _fetchOnce(uri, timeout: const Duration(seconds: 45));
+      } on TagoException catch (e) {
+        if (e.isFatal) rethrow;
+        lastError = e;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw TagoException('목록을 받지 못했어요 ($lastError)');
+  }
+
   /// 한 번 요청하고 결과를 해석한다. 빈 응답·서버 혼잡은 예외로 던진다.
-  Future<List<Map<String, dynamic>>> _fetchOnce(Uri uri) async {
-    final res = await _http.get(uri).timeout(attemptTimeout);
+  Future<List<Map<String, dynamic>>> _fetchOnce(Uri uri, {Duration timeout = attemptTimeout}) async {
+    final res = await _http.get(uri).timeout(timeout);
     final body = utf8.decode(res.bodyBytes).trim();
     if (body.isEmpty) throw TagoException('빈 응답');
     return parseItems(body);
