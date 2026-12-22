@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:asan_bus/api/tago_client.dart';
 import 'package:asan_bus/models/models.dart';
 import 'package:asan_bus/screens/route_screen.dart';
+import 'package:asan_bus/screens/timetable_screen.dart';
 import 'package:asan_bus/services/timetables.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -72,5 +73,49 @@ void main() {
     await open(tester);
     expect(card, findsNothing);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('운행시간표 버튼을 누르면 하루 전체 출발 시각이 나온다', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await open(tester, buses: [bus(2)]);
+    await tester.tap(find.text('운행시간표'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('100 운행시간표'), findsOneWidget);
+    expect(find.text('하루 3번 · 12월 22일 기준 시간표'), findsOneWidget);
+    for (final t in ['06:30', '18:55', '19:55']) {
+      expect(find.text(t), findsOneWidget);
+    }
+    expect(find.text('평일'), findsNothing); // 매일 같으면 나누지 않는다
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('시간표가 없는 노선에는 버튼이 없다', (tester) async {
+    timetables.setForTest(const []);
+    await open(tester, buses: []);
+    expect(find.text('반대 방향'), findsOneWidget);
+    expect(find.text('운행시간표'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('평일과 쉬는 날 시간표를 나눠 보여준다', (tester) async {
+    const table = Timetable(
+      routeId: 'ASB288000002',
+      start: '신인2통 방죽안',
+      checked: '2026-12-22',
+      times: ['06:30', '07:30', '19:55'],
+      weekdayOnly: {'06:30', '07:30'},
+      schoolOnly: {'07:30'},
+    );
+    await tester.pumpWidget(const MaterialApp(home: TimetableScreen(route: route, table: table)));
+    expect(find.text('06:30'), findsOneWidget); // 12월 22일은 화요일
+    expect(find.text('07:30*'), findsOneWidget);
+    await tester.tap(find.text('토·일·공휴일'));
+    await tester.pumpAndSettle();
+    expect(find.text('06:30'), findsNothing);
+    expect(find.text('07:30*'), findsNothing);
+    expect(find.text('19:55'), findsOneWidget);
   });
 }

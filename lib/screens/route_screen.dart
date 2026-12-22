@@ -14,6 +14,7 @@ import '../services/timetables.dart';
 import '../widgets/common.dart';
 import '../widgets/refresh_strip.dart';
 import 'stop_screen.dart';
+import 'timetable_screen.dart';
 
 /// 노선 상세: 노선 정보, 지나는 정류장 목록과 지금 버스 위치.
 class RouteScreen extends StatefulWidget {
@@ -241,6 +242,7 @@ class _RouteScreenState extends State<RouteScreen> {
     // 아산 데이터의 배차간격은 실제와 맞지 않는 값이 많아서 천안만 보여준다
     final showInterval = (r.intervalMin ?? 0) > 0 && r.cityCode == City.cheonan.code;
     final reverse = _reverse;
+    final table = timetables.of(r);
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
@@ -250,6 +252,20 @@ class _RouteScreenState extends State<RouteScreen> {
               style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.bold)),
           const SizedBox(width: 8),
           CityChip(cityName(r.cityCode)),
+          const Spacer(),
+          if (table != null)
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: color,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: () => Navigator.push(
+                  context, MaterialPageRoute(builder: (_) => TimetableScreen(route: _route, table: table))),
+              icon: const Icon(Icons.schedule, size: 18),
+              label: const Text('운행시간표', style: TextStyle(fontSize: 14)),
+            ),
         ]),
         const SizedBox(height: 6),
         if (r.startStop.isNotEmpty)

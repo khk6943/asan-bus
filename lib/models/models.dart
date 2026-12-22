@@ -217,8 +217,11 @@ class Timetable {
       };
 
   bool _runs(String time, DateTime day, Set<String> holidays) =>
-      !weekdayOnly.contains(time) ||
-      day.weekday <= DateTime.friday && !holidays.contains(day.toIso8601String().substring(0, 10));
+      !weekdayOnly.contains(time) || !isDayOff(day, holidays);
+
+  /// 평일 또는 쉬는 날(토·일·공휴일) 하루의 출발 시각
+  List<String> timesOn({required bool dayOff}) =>
+      dayOff ? times.where((t) => !weekdayOnly.contains(t)).toList() : times;
 
   /// [now](한국 시각) 뒤에 처음 떠나는 버스. 오늘 더 없으면 다음에 다니는 날의 첫 버스.
   Departure? next(DateTime now, Set<String> holidays) {
@@ -242,6 +245,10 @@ class Timetable {
   static String _hm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 }
+
+/// 토·일·공휴일인지
+bool isDayOff(DateTime day, Set<String> holidays) =>
+    day.weekday > DateTime.friday || holidays.contains(day.toIso8601String().substring(0, 10));
 
 /// 기점에서 다음에 떠날 버스
 class Departure {
