@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api/tago_client.dart';
-import 'config.dart';
 import 'screens/favorites_screen.dart';
 import 'screens/nearby_screen.dart';
 import 'screens/search_screen.dart';
@@ -14,7 +13,6 @@ import 'widgets/alarm_banner.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await ApiKeyStore.load();
   await favorites.load();
   await Notifier.init();
   runApp(const AsanBusApp());
@@ -107,8 +105,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   Future<void> _openSettings() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
-    setState(() {});
-    if (!searchIndex.ready) searchIndex.init(_api);
   }
 
   @override
@@ -147,12 +143,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         ),
       ),
       body: Column(children: [
-        if (!ApiKeyStore.hasKey)
-          MaterialBanner(
-            backgroundColor: const Color(0xFFFFF8E1),
-            content: const Text('API 키가 없어 버스 정보를 불러올 수 없어요.'),
-            actions: [TextButton(onPressed: _openSettings, child: const Text('키 입력'))],
-          ),
         const AlarmBanner(),
         Expanded(
           child: IndexedStack(

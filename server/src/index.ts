@@ -48,12 +48,13 @@ export class BusHub extends DurableObject<Env> {
     if (kind.id) params[kind.id[1]] = id;
     const isList = !kind.id;
     try {
-      const r = await this.cache.get(`${name}:${city}:${id}`, kind, wait, async () => {
+      const r = await this.cache.get(`${name}:${city}:${id}`, kind, wait, async (urgent) => {
         const items = await fetchItems(buildUrl(kind.path, params, apiKey), {
           fetch: (url, init) => fetch(url, init),
           spend: () => this.spend(kind.api),
           // 전체 목록은 커서 오래 걸린다. 중복 요청 없이 기다린다.
-          ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : {}),
+          // 보여줄 게 없어 사용자가 기다릴 때는 더 일찍, 더 여러 번 묻는다.
+          ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : urgent ? { hedgeMs: [900, 1800, 3000], maxAttempts: 5 } : { hedgeMs: [4000] }),
         });
         if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
         return JSON.stringify(pick(items, kind.fields));

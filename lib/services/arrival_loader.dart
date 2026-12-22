@@ -40,8 +40,10 @@ class CounterpartCache {
   static void put(StopRef s, StopRef? other) => _data['${s.cityCode}:${s.nodeId}'] = other;
 }
 
-Future<List<Arrival>> fetchStopArrivals(TagoClient api, StopRef s) async {
-  final list = await api.arrivals(s.cityCode, s.nodeId);
+/// [onStale]: 서버에 조금 지난 정보가 있으면 새 정보를 기다리는 동안 먼저 알려준다.
+Future<List<Arrival>> fetchStopArrivals(TagoClient api, StopRef s,
+    {void Function(List<Arrival>)? onStale}) async {
+  final list = await api.arrivals(s.cityCode, s.nodeId, onStale: onStale);
   ArrivalCache.put(s, list);
   return list;
 }
@@ -51,6 +53,19 @@ Future<List<RouteArrivals>> loadArrivals(TagoClient api, MergedStop stop) async 
   final results = await Future.wait(stop.members.map((m) => fetchStopArrivals(api, m)));
   return groupArrivals(results.expand((e) => e));
 }
+
+/// 곧 열 것 같은 정류장(검색 결과 맨 위, 가장 가까운 곳)을 미리 받아 둔다.
+/// 누르면 [ArrivalCache]에서 바로 보인다.
+void prefetchArrivals(TagoClient api, Iterable<MergedStop> stops) {
+  for (final m in stops.expand((s) => s.members)) {
+    if (ArrivalCache.get(m) != null || !_prefetching.add(m.nodeId)) continue;
+    fetchStopArrivals(api, m)
+        .then((_) {}, onError: (_) {}) // 실패하면 열 때 다시 받는다
+        .whenComplete(() => _prefetching.remove(m.nodeId));
+  }
+}
+
+final _prefetching = <String>{};
 
 List<RouteArrivals> groupArrivals(Iterable<Arrival> arrivals) {
   final byRoute = <String, List<Arrival>>{};

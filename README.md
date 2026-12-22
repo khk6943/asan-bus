@@ -19,20 +19,9 @@
 
 데이터: 국토교통부 TAGO 버스 API (공공데이터포털). 지도: OpenStreetMap.
 
-## API 키
+## 버스 정보 서버
 
-공공데이터포털(data.go.kr)에서 아래 4개 API를 활용신청하고, 마이페이지의 **일반 인증키(Decoding)** 를 씁니다.
-
-- 국토교통부_(TAGO)_버스도착정보 (15098530)
-- 국토교통부_(TAGO)_버스위치정보 (15098533)
-- 국토교통부_(TAGO)_버스노선정보 (15098529)
-- 국토교통부_(TAGO)_버스정류소정보 (15098534)
-
-**키는 저장소에 절대 커밋하지 않습니다.** 넣는 방법은 셋 중 하나:
-
-1. **GitHub에서 빌드할 때 (추천)**: 저장소 Settings → Secrets and variables → Actions → New repository secret, 이름 `TAGO_API_KEY`, 값에 키
-2. **직접 빌드할 때**: `flutter run --dart-define=TAGO_API_KEY=발급받은키`
-3. **앱에서**: 오른쪽 위 ⚙️ 설정 → 인증키 붙여넣기 → 저장 (폰에만 저장됨)
+앱은 공공데이터에 바로 묻지 않고 [server/](server/)의 Cloudflare Workers 서버에 묻습니다. 공공데이터 API 키는 서버에만 있고, 앱과 저장소에는 넣지 않습니다. 다른 서버를 쓰려면 `--dart-define=SERVER_URL=https://...` 로 빌드합니다.
 
 ## 안드로이드 폰에 설치하기
 
@@ -51,7 +40,7 @@
 2. 폰에서 개발자 옵션 → USB 디버깅 켜고 USB로 연결
 3. ```
    flutter pub get
-   flutter run --dart-define=TAGO_API_KEY=발급받은키
+   flutter run
    ```
 
 ## 개발
@@ -63,6 +52,7 @@ flutter test
 
 구조:
 
-- `lib/api/tago_client.dart` TAGO API 호출 (빈 응답·연결 끊김 시 재시도)
+- `lib/api/tago_client.dart` 버스 정보 서버 호출
+- `server/` 버스 정보 서버 (공공데이터 호출·저장)
 - `lib/services/stop_merger.dart` 아산·천안 정류장 묶기 규칙
 - `lib/screens/` 화면들

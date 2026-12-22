@@ -93,8 +93,11 @@ class _RouteScreenState extends State<RouteScreen> {
     if (_loadingBuses) return;
     setState(() => _loadingBuses = true);
     try {
-      final buses = await widget.api.busLocations(_route.cityCode, _route.routeId);
-      if (mounted) setState(() => _buses = buses);
+      void show(List<BusLocation> buses) {
+        if (mounted) setState(() => _buses = buses);
+      }
+
+      show(await widget.api.busLocations(_route.cityCode, _route.routeId, onStale: show));
     } catch (_) {
       // 위치 정보는 실패해도 정류장 목록은 보여준다
     } finally {

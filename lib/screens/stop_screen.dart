@@ -9,6 +9,7 @@ import '../models/models.dart';
 import '../services/alarms.dart';
 import '../services/arrival_loader.dart';
 import '../services/favorites.dart';
+import '../services/search_index.dart';
 import '../services/stop_merger.dart';
 import '../widgets/common.dart';
 import '../widgets/refresh_strip.dart';
@@ -95,7 +96,8 @@ class _StopScreenState extends State<StopScreen> {
     if (_stop.members.length != 1 || !_stop.primary.hasCoords) return;
     if (CounterpartCache.has(_stop.primary)) return;
     try {
-      final nearby = await widget.api.nearbyStops(_stop.lat, _stop.lng);
+      await searchIndex.ensureReady(widget.api);
+      final nearby = searchIndex.nearby(_stop.lat, _stop.lng, radius: 50);
       final merged = StopMerger.attachCounterpart(_stop, nearby);
       final other = merged.members.length > 1 ? merged.members.last : null;
       CounterpartCache.put(_stop.primary, other);
@@ -116,13 +118,16 @@ class _StopScreenState extends State<StopScreen> {
   /// 한 도시 정류장의 도착 정보를 받아서, 오는 대로 화면에 반영한다.
   Future<bool> _fetchMember(StopRef m) async {
     try {
-      final list = await fetchStopArrivals(widget.api, m);
-      if (!mounted) return true;
-      setState(() {
-        _perMember[_mkey(m)] = list;
-        _regroup();
-        _error = null;
-      });
+      void show(List<Arrival> list) {
+        if (!mounted) return;
+        setState(() {
+          _perMember[_mkey(m)] = list;
+          _regroup();
+          _error = null;
+        });
+      }
+
+      show(await fetchStopArrivals(widget.api, m, onStale: show));
       return true;
     } catch (e) {
       if (mounted) setState(() => _error = e);

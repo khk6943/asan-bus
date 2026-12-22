@@ -26,13 +26,15 @@ export class SharedCache {
     this.now = now;
   }
 
-  async get(key: string, kind: Pick<Kind, 'fresh' | 'stale'>, wait: boolean, load: () => Promise<string>): Promise<Result> {
+  async get(key: string, kind: Pick<Kind, 'fresh' | 'stale'>, wait: boolean, load: (urgent: boolean) => Promise<string>): Promise<Result> {
     const hit = this.store.get(key);
     const age = hit ? (this.now() - hit.at) / 1000 : Infinity;
     if (hit && age <= kind.fresh) return this.result(hit, false);
 
-    const refresh = this.refresh(key, load);
-    if (hit && age <= kind.stale) {
+    // 보여줄 정보가 아예 없을 때만 급하다
+    const usable = age <= kind.stale;
+    const refresh = this.refresh(key, () => load(!usable));
+    if (hit && usable) {
       if (!wait) {
         this.background(refresh.catch(() => {}));
         return this.result(hit, true);

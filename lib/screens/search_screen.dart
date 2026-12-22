@@ -3,11 +3,10 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/tago_client.dart';
-import '../config.dart';
 import '../models/models.dart';
+import '../services/arrival_loader.dart';
 import '../services/recent_searches.dart';
 import '../services/search_index.dart';
-import '../services/stop_merger.dart';
 import '../widgets/common.dart';
 import 'route_screen.dart';
 import 'stop_screen.dart';
@@ -86,7 +85,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
 
   bool get _hasResults => _stops != null || _routes != null;
 
-  /// 글자를 칠 때마다: 폰에 저장된 목록에서 바로 찾는다 (없으면 잠시 뒤 서버에서)
+  /// 글자를 칠 때마다: 폰에 저장된 목록에서 바로 찾는다 (목록이 아직 없으면 받은 뒤에)
   void _onChanged(String text) {
     _debounce?.cancel();
     final q = text.trim();
@@ -108,6 +107,8 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
         _stops = searchIndex.searchStops(q);
       });
       _pickTab(q);
+      // 글자를 멈추면 맨 위 정류장을 미리 받아 둔다
+      _debounce = Timer(const Duration(milliseconds: 500), () => prefetchArrivals(widget.api, _stops?.take(2) ?? const []));
     } else {
       setState(() {});
       _debounce = Timer(const Duration(milliseconds: 600), () => _search(q, true));
@@ -144,50 +145,21 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
       _routes = null;
     });
 
-    List<BusRoute> routes = [];
-    List<MergedStop> stops = [];
-    Object? routeErr, stopErr;
-
-    await Future.wait([
-      // 버스 번호는 숫자(또는 숫자-글자)가 들어 있을 때만 찾는다
-      if (RegExp(r'\d').hasMatch(q))
-        Future.wait(City.all.map((c) => widget.api.searchRoutes(c.code, q)))
-            .then((r) => routes = _sortRoutes(r.expand((e) => e).toList(), q))
-            .catchError((Object e) {
-          routeErr = e;
-          return <BusRoute>[];
-        }),
-      Future.wait(City.all.map((c) => widget.api.searchStops(c.code, q)))
-          .then((r) => stops = StopMerger.merge(r.expand((e) => e).toList())
-            ..sort((a, b) => a.name.compareTo(b.name)))
-          .catchError((Object e) {
-        stopErr = e;
-        return <MergedStop>[];
-      }),
-    ]);
-
+    try {
+      await searchIndex.ensureReady(widget.api);
+    } catch (e) {
+      if (mounted && id == _searchId) {
+        setState(() {
+          _loading = false;
+          _error = e;
+        });
+      }
+      return;
+    }
     if (!mounted || id != _searchId) return;
+    _onChanged(q);
     if (!live) await _remember(q);
-    if (!mounted || id != _searchId) return;
-    setState(() {
-      _loading = false;
-      _routes = routes;
-      _stops = stops;
-      if (routes.isEmpty && stops.isEmpty) _error = routeErr ?? stopErr;
-    });
-    // 숫자만 입력하면 보통 버스 번호를 찾는 것이므로 결과가 있는 쪽 탭으로
-    _pickTab(q);
   }
-
-  static List<BusRoute> _sortRoutes(List<BusRoute> routes, String q) => routes
-    ..sort((a, b) {
-      // 입력과 정확히 같은 번호 → 짧은 번호 → 가나다순
-      final ae = a.routeNo == q ? 0 : 1, be = b.routeNo == q ? 0 : 1;
-      if (ae != be) return ae - be;
-      if (a.routeNo.length != b.routeNo.length) return a.routeNo.length - b.routeNo.length;
-      final c = a.routeNo.compareTo(b.routeNo);
-      return c != 0 ? c : a.cityCode.compareTo(b.cityCode);
-    });
 
   @override
   Widget build(BuildContext context) {

@@ -8,264 +8,107 @@ import '../models/models.dart';
 
 class TagoException implements Exception {
   final String message;
-
-  /// 키 오류·사용량 초과처럼 다시 시도해도 소용없는 오류
-  final bool isFatal;
-  TagoException(this.message, {this.isFatal = false});
+  TagoException(this.message);
   @override
   String toString() => message;
 }
 
-/// 국토교통부 TAGO 버스 API 클라이언트.
+/// 버스 정보 서버(저장소의 server/) 클라이언트. 서버가 국토교통부 TAGO 정보를 받아 준다.
 ///
-/// TAGO는 가끔 빈 응답을 주거나 연결을 끊기 때문에 몇 번 다시 시도한다.
+/// 서버는 받아 둔 정보가 조금 지났으면(stale) 그것부터 주고 뒤에서 새로 받는다.
+/// 이때 `wait=1`로 다시 물으면 새 정보가 온다.
 class TagoClient {
-  static const _base = 'https://apis.data.go.kr/1613000';
-
   final http.Client _http;
-  final String Function() _key;
+  final String _base;
 
-  TagoClient({http.Client? httpClient, String Function()? apiKey})
+  TagoClient({http.Client? httpClient, String base = serverUrl})
       : _http = httpClient ?? http.Client(),
-        _key = apiKey ?? (() => ApiKeyStore.current);
-
-  // ───────── 정류장 ─────────
-
-  /// 정류장 이름 또는 번호로 검색 (한 도시)
-  Future<List<StopRef>> searchStops(String cityCode, String query) async {
-    final isNumber = RegExp(r'^\d+$').hasMatch(query);
-    final items = await _get('BusSttnInfoInqireService/getSttnNoList', {
-      'cityCode': cityCode,
-      if (isNumber) 'nodeNo': query else 'nodeNm': query,
-      'numOfRows': '100',
-    });
-    return items.map((j) => StopRef.fromTago(j, cityCode: cityCode)).toList();
-  }
+        _base = base;
 
   /// 도시의 모든 정류장 (검색 목록용, 약 2,500개)
-  Future<List<StopRef>> allStops(String cityCode) async {
-    final items = await _get('BusSttnInfoInqireService/getSttnNoList',
-        {'cityCode': cityCode, 'numOfRows': '10000', 'pageNo': '1'}, bulk: true);
-    return items.map((j) => StopRef.fromTago(j, cityCode: cityCode)).toList();
-  }
+  Future<List<StopRef>> allStops(String cityCode) async =>
+      (await _get('stops', cityCode)).items.map((j) => StopRef.fromTago(j, cityCode: cityCode)).toList();
 
   /// 도시의 모든 노선 (검색 목록용, 약 300개)
-  Future<List<BusRoute>> allRoutes(String cityCode) async {
-    final items = await _get('BusRouteInfoInqireService/getRouteNoList',
-        {'cityCode': cityCode, 'numOfRows': '2000', 'pageNo': '1'}, bulk: true);
-    return items.map((j) => BusRoute.fromTago(j, cityCode)).toList();
-  }
+  Future<List<BusRoute>> allRoutes(String cityCode) async =>
+      (await _get('routes', cityCode)).items.map((j) => BusRoute.fromTago(j, cityCode)).toList();
 
-  /// 좌표 주변 정류장 (아산·천안만 남긴다)
-  Future<List<StopRef>> nearbyStops(double lat, double lng) async {
-    final items = await _get('BusSttnInfoInqireService/getCrdntPrxmtSttnList', {
-      'gpsLati': lat.toString(),
-      'gpsLong': lng.toString(),
-      'numOfRows': '100',
-    });
-    return items
-        .map((j) => StopRef.fromTago(j))
-        .where((s) => City.isSupported(s.cityCode))
-        .toList();
-  }
+  /// 도착 예정 버스. [onStale]은 새 정보를 기다리는 동안 조금 지난 정보를 먼저 받는다.
+  Future<List<Arrival>> arrivals(String cityCode, String nodeId, {void Function(List<Arrival>)? onStale}) =>
+      _live('arrivals', cityCode, {'node': nodeId}, onStale, (r) {
+        // 서버가 받은 뒤 지난 시간만큼 남은 시간을 줄인다
+        return r.items
+            .map((j) => Arrival.fromTago(j, cityCode))
+            .where((a) => a.arrTimeSec - r.age > -30)
+            .map((a) => a.withArrTime(a.arrTimeSec - r.age))
+            .toList();
+      });
 
-  // ───────── 도착 ─────────
-
-  Future<List<Arrival>> arrivals(String cityCode, String nodeId) async {
-    final items = await _get('ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList', {
-      'cityCode': cityCode,
-      'nodeId': nodeId,
-      'numOfRows': '100',
-    });
-    return items.map((j) => Arrival.fromTago(j, cityCode)).toList();
-  }
-
-  // ───────── 노선 ─────────
-
-  Future<List<BusRoute>> searchRoutes(String cityCode, String routeNo) async {
-    final items = await _get('BusRouteInfoInqireService/getRouteNoList', {
-      'cityCode': cityCode,
-      'routeNo': routeNo,
-      'numOfRows': '200',
-    });
-    return items.map((j) => BusRoute.fromTago(j, cityCode)).toList();
-  }
+  Future<List<BusLocation>> busLocations(String cityCode, String routeId,
+          {void Function(List<BusLocation>)? onStale}) =>
+      _live('buses', cityCode, {'route': routeId}, onStale, (r) => r.items.map(BusLocation.fromTago).toList());
 
   Future<BusRoute?> routeInfo(String cityCode, String routeId) async {
-    final items = await _get('BusRouteInfoInqireService/getRouteInfoIem', {
-      'cityCode': cityCode,
-      'routeId': routeId,
-    });
+    final items = (await _get('route', cityCode, {'route': routeId})).items;
     return items.isEmpty ? null : BusRoute.fromTago(items.first, cityCode);
   }
 
   Future<List<RouteStop>> routeStops(String cityCode, String routeId) async {
-    final items = await _get('BusRouteInfoInqireService/getRouteAcctoThrghSttnList', {
-      'cityCode': cityCode,
-      'routeId': routeId,
-      'numOfRows': '500',
-    });
-    final list = items.map((j) => RouteStop.fromTago(j, cityCode)).toList()
+    final items = (await _get('route-stops', cityCode, {'route': routeId})).items;
+    return items.map((j) => RouteStop.fromTago(j, cityCode)).toList()
       ..sort((a, b) => a.order.compareTo(b.order));
-    return list;
-  }
-
-  Future<List<BusLocation>> busLocations(String cityCode, String routeId) async {
-    final items = await _get('BusLcInfoInqireService/getRouteAcctoBusLcList', {
-      'cityCode': cityCode,
-      'routeId': routeId,
-      'numOfRows': '100',
-    });
-    return items.map(BusLocation.fromTago).toList();
   }
 
   // ───────── 공통 ─────────
 
-  /// [bulk]: 전체 목록처럼 큰 요청. 중복 요청 없이 오래 기다리고 몇 번만 다시 시도한다.
-  Future<List<Map<String, dynamic>>> _get(String path, Map<String, String> params,
-      {bool bulk = false}) async {
-    final key = _key();
-    if (key.isEmpty) {
-      throw TagoException('API 키가 없어요. 설정에서 공공데이터포털 인증키를 입력해 주세요.', isFatal: true);
-    }
-    // 인코딩된 키(%가 들어간 키)는 그대로, 일반 키는 인코딩해서 붙인다.
-    final encodedKey = key.contains('%') ? key : Uri.encodeQueryComponent(key);
-    final query = {...params, '_type': 'json'}
-        .entries
-        .map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}')
-        .join('&');
-    final uri = Uri.parse('$_base/$path?serviceKey=$encodedKey&$query');
-
-    if (bulk) return _bulk(uri);
-    return _hedged(uri);
-  }
-
-  Future<List<Map<String, dynamic>>> _bulk(Uri uri) async {
-    Object? lastError;
-    for (var attempt = 0; attempt < 6; attempt++) {
-      if (attempt > 0) await Future.delayed(Duration(milliseconds: 700 * attempt));
-      try {
-        return await _fetchOnce(uri, timeout: const Duration(seconds: 45));
-      } on TagoException catch (e) {
-        if (e.isFatal) rethrow;
-        lastError = e;
-      } catch (e) {
-        lastError = e;
-      }
-    }
-    throw TagoException('목록을 받지 못했어요 ($lastError)');
-  }
-
-  /// 한 번 요청하고 결과를 해석한다. 빈 응답·서버 혼잡은 예외로 던진다.
-  Future<List<Map<String, dynamic>>> _fetchOnce(Uri uri, {Duration timeout = attemptTimeout}) async {
-    final res = await _http.get(uri).timeout(timeout);
-    final body = utf8.decode(res.bodyBytes).trim();
-    if (body.isEmpty) throw TagoException('빈 응답');
-    return parseItems(body);
-  }
-
-  /// 한 번 시도할 때 기다리는 최대 시간
-  static const attemptTimeout = Duration(seconds: 8);
-
-  /// 응답이 늦으면 같은 요청을 하나 더 보내는 시간 (먼저 온 답을 쓴다)
-  static const hedgeDelays = [Duration(milliseconds: 1800), Duration(milliseconds: 4000)];
-  static const maxAttempts = 5;
-
-  /// TAGO 서버는 같은 요청도 어떤 때는 1초, 어떤 때는 10초 넘게 걸리거나
-  /// 연결을 끊는다(2026-12-22 측정). 그래서
-  /// - 실패하면 바로 다시 보내고
-  /// - 오래 걸리면 기다리는 동안 하나를 더 보내서 먼저 오는 답을 쓴다.
-  Future<List<Map<String, dynamic>>> _hedged(Uri uri) {
-    final done = Completer<List<Map<String, dynamic>>>();
-    var started = 0;
-    var inFlight = 0;
-    Object? lastError;
-    final timers = <Timer>[];
-
-    void finishError(Object e) {
-      if (done.isCompleted) return;
-      for (final t in timers) {
-        t.cancel();
-      }
-      done.completeError(e);
-    }
-
-    void launch() {
-      if (done.isCompleted || started >= maxAttempts) return;
-      started++;
-      inFlight++;
-      _fetchOnce(uri).then((items) {
-        inFlight--;
-        if (done.isCompleted) return;
-        for (final t in timers) {
-          t.cancel();
-        }
-        done.complete(items);
-      }, onError: (Object e) {
-        inFlight--;
-        if (done.isCompleted) return;
-        lastError = e;
-        if (e is TagoException && e.isFatal) {
-          finishError(e);
-        } else if (started < maxAttempts) {
-          // 짧게 쉬고 바로 다시
-          timers.add(Timer(Duration(milliseconds: 150 * started), launch));
-        } else if (inFlight == 0) {
-          finishError(TagoException('버스 정보 서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요. ($lastError)'));
-        }
-      });
-    }
-
-    launch();
-    for (final d in hedgeDelays) {
-      timers.add(Timer(d, () {
-        if (inFlight > 0) launch();
-      }));
-    }
-    return done.future;
-  }
-
-  /// TAGO JSON 응답에서 item 목록을 꺼낸다.
-  /// - 결과가 없으면 items가 빈 문자열("")
-  /// - 결과가 하나면 item이 리스트가 아닌 객체
-  static List<Map<String, dynamic>> parseItems(String body) {
-    final Object? decoded;
+  Future<List<T>> _live<T>(String name, String cityCode, Map<String, String> params,
+      void Function(List<T>)? onStale, List<T> Function(ServerReply) parse) async {
+    final first = await _get(name, cityCode, params);
+    final list = parse(first);
+    if (!first.stale) return list;
+    onStale?.call(list);
     try {
-      decoded = jsonDecode(body);
-    } on FormatException {
-      if (body.contains('SERVICE_KEY')) {
-        throw TagoException('API 키가 올바르지 않아요. 설정에서 키를 확인해 주세요.', isFatal: true);
+      return parse(await _get(name, cityCode, {...params, 'wait': '1'}));
+    } catch (_) {
+      return list; // 새 정보를 못 받으면 조금 지난 정보라도
+    }
+  }
+
+  Future<ServerReply> _get(String name, String cityCode, [Map<String, String> params = const {}]) async {
+    final uri = Uri.parse('$_base/v1/$name').replace(queryParameters: {'city': cityCode, ...params});
+    for (var attempt = 1;; attempt++) {
+      final http.Response res;
+      try {
+        // 서버가 TAGO에 여러 번 다시 묻는 시간까지 기다린다
+        res = await _http.get(uri).timeout(const Duration(seconds: 45));
+      } catch (e) {
+        if (attempt < 2 && e is! TimeoutException) continue; // 연결이 끊기면 한 번 더
+        throw TagoException('버스 정보를 받지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.');
       }
+      if (res.statusCode == 200) return ServerReply.parse(utf8.decode(res.bodyBytes));
+      if (res.statusCode == 429) throw TagoException('요청이 너무 많아요. 잠시 후 다시 시도해 주세요.');
+      throw TagoException('버스 정보 서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요. (${res.statusCode})');
+    }
+  }
+}
+
+/// 서버 답: `{"age": 초, "stale": bool, "items": [...]}`
+class ServerReply {
+  final int age;
+  final bool stale;
+  final List<Map<String, dynamic>> items;
+  const ServerReply(this.age, this.stale, this.items);
+
+  factory ServerReply.parse(String body) {
+    try {
+      final j = jsonDecode(body) as Map<String, dynamic>;
+      return ServerReply(
+        j['age'] as int,
+        j['stale'] as bool,
+        (j['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+      );
+    } catch (_) {
       throw TagoException('응답을 읽지 못했어요');
     }
-    if (decoded is! Map<String, dynamic>) throw TagoException('응답 형식이 달라요');
-
-    final err = decoded['OpenAPI_ServiceResponse'];
-    if (err is Map) {
-      final header = err['cmmMsgHeader'];
-      final code = header is Map ? '${header['returnReasonCode']}' : '';
-      if (code == '30' || code == '31' || code == '32') {
-        throw TagoException('API 키가 올바르지 않거나 아직 등록 중이에요. 설정에서 키를 확인해 주세요.', isFatal: true);
-      }
-      if (code == '22') {
-        throw TagoException('오늘 API 사용 한도를 넘었어요.', isFatal: true);
-      }
-      throw TagoException('API 오류 ($code)');
-    }
-
-    final response = decoded['response'];
-    if (response is! Map) throw TagoException('응답 형식이 달라요');
-    final header = response['header'];
-    if (header is Map && header['resultCode'] != null && '${header['resultCode']}' != '00') {
-      throw TagoException('API 오류: ${header['resultMsg']}');
-    }
-    final items = (response['body'] as Map?)?['items'];
-    if (items is! Map) return const [];
-    final item = items['item'];
-    if (item is List) {
-      return item.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
-    }
-    if (item is Map) return [Map<String, dynamic>.from(item)];
-    return const [];
   }
 }

@@ -39,4 +39,10 @@ void main() {
   test('버스 번호: 같은 번호 → 그 번호로 시작 → 포함', () {
     expect(idx.searchRoutes('10').map((e) => e.routeNo).toList(), ['10', '100', '1000', '510']);
   });
+
+  test('주변 정류장은 가까운 순, 반경 밖은 뺀다', () {
+    final r = idx.nearby(36.77165, 126.99442, radius: 50);
+    expect(r.map((e) => e.nodeNo).toList(), ['498', '489']);
+    expect(idx.nearby(36.794, 127.1038).map((e) => e.cityCode), containsAll(['34040', '34010']));
+  });
 }
