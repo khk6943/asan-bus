@@ -90,6 +90,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+        const _GestureGuide(),
         if (favorites.stops.isNotEmpty)
           _Header('정류장', trailing: _updatedAt == null ? null : '${_hm(_updatedAt!)} 기준'),
         for (final s in favorites.stops) _stopCard(s),
@@ -105,11 +106,6 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
               child: routeTile(context, r, widget.api),
             ),
           ),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Text('아래로 당기면 새로고침, 왼쪽으로 밀면 삭제돼요',
-              style: TextStyle(fontSize: 12, color: Colors.grey)),
-        ),
       ]),
     );
   }
@@ -198,6 +194,61 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
         child: const Icon(Icons.delete, color: Colors.white),
+      );
+}
+
+/// 목록 맨 위 안내: 당겨서 새로고침, 밀어서 삭제
+class _GestureGuide extends StatelessWidget {
+  const _GestureGuide();
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+        padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
+        child: IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _GestureTile(Icons.arrow_downward_rounded, '아래로 당기면', '새로고침', Color(0xFF1565C0)),
+            SizedBox(width: 8),
+            _GestureTile(Icons.arrow_back_rounded, '왼쪽으로 밀면', '삭제', Color(0xFFC62828)),
+          ]),
+        ),
+      );
+}
+
+class _GestureTile extends StatelessWidget {
+  final IconData icon;
+  final String gesture;
+  final String result;
+  final Color color;
+  const _GestureTile(this.icon, this.gesture, this.result, this.color);
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(children: [
+            CircleAvatar(
+              radius: 17,
+              backgroundColor: color,
+              child: Icon(icon, color: Colors.white, size: 22),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(gesture, style: const TextStyle(fontSize: 13)),
+                  Text(result, style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: color)),
+                ],
+              ),
+            ),
+          ]),
+        ),
       );
 }
 
