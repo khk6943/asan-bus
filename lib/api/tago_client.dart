@@ -21,9 +21,8 @@ class TagoClient {
   final http.Client _http;
   final String _base;
 
-  TagoClient({http.Client? httpClient, String base = serverUrl})
-      : _http = httpClient ?? http.Client(),
-        _base = base;
+  TagoClient({http.Client? httpClient, this._base = serverUrl})
+      : _http = httpClient ?? http.Client();
 
   /// 도시의 모든 정류장 (검색 목록용, 약 2,500개)
   Future<List<StopRef>> allStops(String cityCode) async =>
