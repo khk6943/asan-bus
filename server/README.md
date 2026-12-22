@@ -2,7 +2,7 @@
 
 앱과 공공데이터(TAGO) 사이에서 답을 저장해 두고 나눠 주는 Cloudflare Workers 서버.
 
-- `GET /v1/arrivals?city=34040&node=...`, `/v1/buses`, `/v1/route`, `/v1/route-stops` (`route=...`), `/v1/stops`, `/v1/routes`
+- `GET /v1/arrivals?city=34040&node=...`, `/v1/stop-routes` (`node=...`), `/v1/buses`, `/v1/route`, `/v1/route-stops` (`route=...`), `/v1/stops`, `/v1/routes`
 - 답: `{"age": 받은 지 몇 초, "stale": 오래된 정보인지, "items": [...]}`. `stale`이면 `&wait=1`로 다시 물어 새 정보를 받는다.
 - 모든 요청이 `BusHub`(Durable Object) 하나로 모여서, 같은 정류장을 여러 명이 봐도 TAGO에는 한 번만 묻고 하루 사용량을 센다.
 

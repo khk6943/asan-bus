@@ -41,6 +41,11 @@ export const KINDS: Record<string, Kind> = {
     id: ['route', 'routeId'], rows: 500, fresh: DAY, stale: 30 * DAY,
     fields: [...STOP_FIELDS, 'nodeord', 'updowncd'],
   },
+  // 이 정류장에 서는 모든 노선 (지금 운행 중이 아니어도)
+  'stop-routes': {
+    path: 'BusSttnInfoInqireService/getSttnThrghRouteList', api: 'stop',
+    id: ['node', 'nodeid'], rows: 200, fresh: DAY, stale: 30 * DAY, fields: ROUTE_FIELDS,
+  },
   stops: {
     path: 'BusSttnInfoInqireService/getSttnNoList', api: 'stop',
     rows: 10000, fresh: DAY, stale: 60 * DAY, fields: STOP_FIELDS,

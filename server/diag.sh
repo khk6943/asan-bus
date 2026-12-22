@@ -31,4 +31,7 @@ echo "== 앱이 쓰는 주소: 처음 여는 정류장 / 바로 다시"
 for node in "${nodes[@]}"; do
   for _ in 1 2; do curl -sS --max-time 60 -o /dev/null -w "$node %{http_code} %{time_total}초\n" "$SERVER/v1/arrivals?city=34040&node=$node"; done
 done
+echo "== 쌍용초등학교 입구(1117)에 서는 노선"
+one=$(jq -r '[.items[] | select((.nodeno|tostring) == "1117")][0].nodeid' stops.json)
+curl -sS --max-time 60 "$SERVER/v1/stop-routes?city=34040&node=$one"; echo
 echo "== 오늘 쓴 횟수"; api /diag/usage; echo
