@@ -18,11 +18,11 @@ mapfile -t nodes < <(jq -r '[.items[] | select(.nodenm | test("온양온천역|�
 echo "시험 정류장: ${nodes[*]}"
 
 probe() {
-  for i in $(seq 15); do api "/diag/$1?city=34040&node=${nodes[$((i % ${#nodes[@]}))]}" || true; echo; done > "$1.txt"
+  for i in $(seq 6); do api "/diag/$1?city=34040&node=${nodes[$((i % ${#nodes[@]}))]}" || true; echo; done > "$1.txt"
 }
 probe worker & probe hub & wait
 for from in worker hub; do
-  echo "== $from 에서 TAGO로 한 번씩 15번"
+  echo "== $from 에서 TAGO로 한 번씩 6번"
   cat "$from.txt"
   jq -R 'fromjson? // empty' "$from.txt" | jq -s 'def med: sort | .[length/2|floor]; {"성공": (map(select(.ok))|length), "전체": length, "중간값ms": (map(select(.ok).ms)|med), "최대ms": (map(.ms)|max)}'
 done
@@ -34,4 +34,5 @@ done
 echo "== 쌍용초등학교 입구(1117)에 서는 노선"
 one=$(jq -r '[.items[] | select((.nodeno|tostring) == "1117")][0].nodeid' stops.json)
 curl -sS --max-time 60 "$SERVER/v1/stop-routes?city=34040&node=$one"; echo
+curl -sS --max-time 60 "$SERVER/v1/routes?city=34040" | jq -c '.items[] | select((.routeno|tostring) == "220" or (.routeno|tostring) == "240")'
 echo "== 오늘 쓴 횟수"; api /diag/usage; echo

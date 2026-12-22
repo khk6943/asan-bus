@@ -40,6 +40,26 @@ class CounterpartCache {
   static void put(StopRef s, StopRef? other) => _data['${s.cityCode}:${s.nodeId}'] = other;
 }
 
+/// 정류장에 서는 노선. 거의 바뀌지 않아서 앱이 켜져 있는 동안 기억한다.
+class StopRoutesCache {
+  static final _data = <String, List<BusRoute>>{};
+  static List<BusRoute>? get(StopRef s) => _data['${s.cityCode}:${s.nodeId}'];
+
+  static Future<List<BusRoute>> load(TagoClient api, StopRef s) async =>
+      _data['${s.cityCode}:${s.nodeId}'] ??= await api.stopRoutes(s.cityCode, s.nodeId);
+}
+
+/// 도착 정보가 없는 노선만, 번호 순으로. 번호는 숫자 크기로 비교한다(20 → 100 → 1000).
+List<BusRoute> waitingRoutes(Iterable<BusRoute> routes, List<RouteArrivals> arrivals) {
+  final coming = {for (final a in arrivals) '${a.first.cityCode}:${a.first.routeId}'};
+  int number(BusRoute r) => int.tryParse(RegExp(r'\d+').stringMatch(r.routeNo) ?? '') ?? 1 << 30;
+  return routes.where((r) => !coming.contains(r.key)).toList()
+    ..sort((a, b) {
+      final c = number(a).compareTo(number(b));
+      return c != 0 ? c : a.routeNo.compareTo(b.routeNo);
+    });
+}
+
 /// [onStale]: 서버에 조금 지난 정보가 있으면 새 정보를 기다리는 동안 먼저 알려준다.
 Future<List<Arrival>> fetchStopArrivals(TagoClient api, StopRef s,
     {void Function(List<Arrival>)? onStale}) async {
@@ -59,6 +79,7 @@ Future<List<RouteArrivals>> loadArrivals(TagoClient api, MergedStop stop) async 
 void prefetchArrivals(TagoClient api, Iterable<MergedStop> stops) {
   for (final m in stops.expand((s) => s.members)) {
     if (ArrivalCache.get(m) != null || !_prefetching.add(m.nodeId)) continue;
+    StopRoutesCache.load(api, m).ignore();
     fetchStopArrivals(api, m)
         .then((_) {}, onError: (_) {}) // 실패하면 열 때 다시 받는다
         .whenComplete(() => _prefetching.remove(m.nodeId));

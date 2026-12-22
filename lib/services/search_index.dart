@@ -138,6 +138,13 @@ class SearchIndex extends ChangeNotifier {
 
   static String normalize(String s) => s.replaceAll(RegExp(r'\s+'), '').toLowerCase();
 
+  BusRoute? route(String cityCode, String routeId) {
+    for (final r in _routes) {
+      if (r.routeId == routeId && r.cityCode == cityCode) return r;
+    }
+    return null;
+  }
+
   /// 좌표에서 [radius]m 안의 정류장, 가까운 순
   List<StopRef> nearby(double lat, double lng, {double radius = 500}) {
     final hits = [

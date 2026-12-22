@@ -63,6 +63,23 @@ class _StopScreenState extends State<StopScreen> {
   final Map<String, List<Arrival>> _perMember = {};
   bool _fromCache = false;
 
+  /// 이 정류장에 서는 모든 노선 ("도시:노선id" → 노선)
+  final Map<String, BusRoute> _routes = {};
+
+  Future<void> _loadRoutes(StopRef m) async {
+    try {
+      final routes = StopRoutesCache.get(m) ?? await StopRoutesCache.load(widget.api, m);
+      if (!mounted) return;
+      setState(() {
+        for (final r in routes) {
+          _routes[r.key] = r;
+        }
+      });
+    } catch (_) {
+      // 못 받으면 오는 버스만 보여주고, 다음 새로고침 때 다시 받는다
+    }
+  }
+
   String _mkey(StopRef s) => '${s.cityCode}:${s.nodeId}';
 
   void _regroup() {
@@ -117,6 +134,7 @@ class _StopScreenState extends State<StopScreen> {
 
   /// 한 도시 정류장의 도착 정보를 받아서, 오는 대로 화면에 반영한다.
   Future<bool> _fetchMember(StopRef m) async {
+    unawaited(_loadRoutes(m));
     try {
       void show(List<Arrival> list) {
         if (!mounted) return;
@@ -176,7 +194,9 @@ class _StopScreenState extends State<StopScreen> {
       body: Column(children: [
         _header(),
         RefreshStrip(
-          left: '도착 예정 ${_arrivals?.length ?? 0}개 노선',
+          left: _routes.isEmpty
+              ? '도착 예정 ${_arrivals?.length ?? 0}개 노선'
+              : '전체 ${_waiting.length + (_arrivals?.length ?? 0)}개 중 ${_arrivals?.length ?? 0}개 오는 중',
           right: '곧 도착 ${_soonCount()}대',
           elapsed: _elapsed,
           period: _period,
@@ -194,6 +214,8 @@ class _StopScreenState extends State<StopScreen> {
       ]),
     );
   }
+
+  List<BusRoute> get _waiting => waitingRoutes(_routes.values, _arrivals ?? const []);
 
   int _soonCount() =>
       (_arrivals ?? const <RouteArrivals>[]).where((r) => r.first.arrTimeSec < 180).length;
@@ -242,9 +264,9 @@ class _StopScreenState extends State<StopScreen> {
     );
   }
 
-  Widget _bell(Arrival a) {
+  Widget _bell(String cityCode, String routeId, String routeNo) {
     final nodeIds = _stop.members.map((m) => m.nodeId).toSet();
-    final active = alarms.arrivalFor(a.cityCode, a.routeId, nodeIds);
+    final active = alarms.arrivalFor(cityCode, routeId, nodeIds);
     return IconButton(
       tooltip: '도착 알림',
       icon: Icon(active != null ? Icons.notifications_active : Icons.notifications_none,
@@ -260,7 +282,7 @@ class _StopScreenState extends State<StopScreen> {
           builder: (context) => SafeArea(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               ListTile(
-                title: Text('${a.routeNo}번 도착 알림',
+                title: Text('$routeNo번 도착 알림',
                     style: const TextStyle(fontWeight: FontWeight.bold)),
                 subtitle: const Text('버스가 이만큼 남았을 때 알려드려요. 화면을 꺼도 알려줘요.'),
               ),
@@ -274,31 +296,42 @@ class _StopScreenState extends State<StopScreen> {
           ),
         );
         if (minutes == null) return;
-        final member = _stop.members.firstWhere((m) => m.cityCode == a.cityCode,
+        final member = _stop.members.firstWhere((m) => m.cityCode == cityCode,
             orElse: () => _stop.primary);
         await alarms.addArrival(ArrivalAlarm(
-          cityCode: a.cityCode,
+          cityCode: cityCode,
           nodeId: member.nodeId,
           stopName: _stop.name,
-          routeId: a.routeId,
-          routeNo: a.routeNo,
+          routeId: routeId,
+          routeNo: routeNo,
           minutesBefore: minutes,
         ));
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('${a.routeNo}번 버스가 $minutes분 전에 오면 알려드릴게요')));
+              SnackBar(content: Text('$routeNo번 버스가 $minutes분 전에 오면 알려드릴게요')));
         }
       },
     );
   }
 
 
+  void _openRoute(BusRoute route) => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RouteScreen(
+            route: route,
+            api: widget.api,
+            highlightNodeIds: _stop.members.map((m) => m.nodeId).toSet(),
+          ),
+        ),
+      );
+
   Widget _body() {
-    if (_error != null && _arrivals == null) return ErrorView(_error!, onRetry: _refresh);
-    final list = _arrivals;
-    if (list == null) return const Center(child: CircularProgressIndicator());
-    if (list.isEmpty && _loading) return const Center(child: CircularProgressIndicator());
-    if (list.isEmpty) {
+    final arrivals = _arrivals ?? const <RouteArrivals>[];
+    final waiting = _waiting;
+    if (arrivals.isEmpty && waiting.isEmpty) {
+      if (_error != null && _arrivals == null) return ErrorView(_error!, onRetry: _refresh);
+      if (_arrivals == null || _loading) return const Center(child: CircularProgressIndicator());
       return RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(children: const [
@@ -308,49 +341,88 @@ class _StopScreenState extends State<StopScreen> {
         ]),
       );
     }
+    final tiles = [
+      for (final r in arrivals) _arrivalTile(r),
+      for (final r in waiting) _waitingTile(r),
+    ];
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView.separated(
-        itemCount: list.length,
+        itemCount: tiles.length,
         separatorBuilder: (_, _) => const Divider(height: 1),
-        itemBuilder: (context, i) {
-          final r = list[i];
-          final a = r.first;
-          final next = r.second;
-          return ListTile(
-            leading: RouteNoBadge(a.routeNo, a.routeType),
-            title: Row(children: [
-              Text(formatArrival(a.arrTimeSec, a.stopsAway),
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Color(0xFFD32F2F))),
-              const SizedBox(width: 8),
-              Text('${a.stopsAway}정류장 전', style: const TextStyle(fontSize: 13)),
-              if (a.lowFloor) ...[const SizedBox(width: 6), const LowFloorChip()],
-            ]),
-            subtitle: Row(children: [
-              CityChip(cityName(a.cityCode)),
-              const SizedBox(width: 6),
-              Text(a.routeType),
-              if (next != null) ...[
-                const Text('  ·  다음 '),
-                Text(formatArrival(next.arrTimeSec, next.stopsAway)),
-                if (next.lowFloor) const Text(' (저상)'),
-              ],
-            ]),
-            trailing: _bell(a),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => RouteScreen(
-                  route: BusRoute(
-                      cityCode: a.cityCode, routeId: a.routeId, routeNo: a.routeNo, routeType: a.routeType),
-                  api: widget.api,
-                  highlightNodeIds: _stop.members.map((m) => m.nodeId).toSet(),
-                ),
-              ),
-            ),
-          );
-        },
+        itemBuilder: (_, i) => tiles[i],
       ),
     );
   }
+
+  Widget _arrivalTile(RouteArrivals r) {
+    final a = r.first;
+    final next = r.second;
+    final route = _routes['${a.cityCode}:${a.routeId}'];
+    return ListTile(
+      leading: RouteNoBadge(a.routeNo, a.routeType),
+      title: Row(children: [
+        Text(formatArrival(a.arrTimeSec, a.stopsAway),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Color(0xFFD32F2F))),
+        const SizedBox(width: 8),
+        Text('${a.stopsAway}정류장 전', style: const TextStyle(fontSize: 13)),
+        if (a.lowFloor) ...[const SizedBox(width: 6), const LowFloorChip()],
+      ]),
+      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (route != null) _direction(route),
+        Row(children: [
+          CityChip(cityName(a.cityCode)),
+          const SizedBox(width: 6),
+          Text(a.routeType),
+          if (next != null) ...[
+            const Text('  ·  다음 '),
+            Text(formatArrival(next.arrTimeSec, next.stopsAway)),
+            if (next.lowFloor) const Text(' (저상)'),
+          ],
+        ]),
+      ]),
+      trailing: _bell(a.cityCode, a.routeId, a.routeNo),
+      onTap: () => _openRoute(route ??
+          BusRoute(cityCode: a.cityCode, routeId: a.routeId, routeNo: a.routeNo, routeType: a.routeType)),
+    );
+  }
+
+  /// 이 정류장에 서지만 지금 오는 버스가 없는 노선
+  Widget _waitingTile(BusRoute r) {
+    // 정류장별 노선 목록에는 첫차·막차가 없어서 폰에 저장된 노선 목록에서 찾는다
+    final times = searchIndex.route(r.cityCode, r.routeId) ?? r;
+    final status = _arrivals != null
+        ? '지금 오는 버스 없음'
+        : _error != null
+            ? '도착 정보를 받지 못했어요'
+            : '도착 정보 확인 중…';
+    return ListTile(
+      leading: RouteNoBadge(r.routeNo, r.routeType),
+      title: Text(status, style: const TextStyle(fontSize: 15, color: Colors.black54)),
+      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _direction(r),
+        Row(children: [
+          CityChip(cityName(r.cityCode)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              times.firstBus.isNotEmpty && times.lastBus.isNotEmpty
+                  ? '기점 출발 첫차 ${formatHm(times.firstBus)} · 막차 ${formatHm(times.lastBus)}'
+                  : r.routeType,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ]),
+      ]),
+      trailing: _bell(r.cityCode, r.routeId, r.routeNo),
+      onTap: () => _openRoute(r),
+    );
+  }
+
+  Widget _direction(BusRoute r) => r.startStop.isEmpty
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Text('${r.startStop} → ${r.endStop}', maxLines: 1, overflow: TextOverflow.ellipsis),
+        );
 }

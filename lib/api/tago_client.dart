@@ -47,6 +47,10 @@ class TagoClient {
           {void Function(List<BusLocation>)? onStale}) =>
       _live('buses', cityCode, {'route': routeId}, onStale, (r) => r.items.map(BusLocation.fromTago).toList());
 
+  /// 정류장에 서는 모든 노선 (지금 운행 중이 아니어도)
+  Future<List<BusRoute>> stopRoutes(String cityCode, String nodeId) async =>
+      (await _get('stop-routes', cityCode, {'node': nodeId})).items.map((j) => BusRoute.fromTago(j, cityCode)).toList();
+
   Future<BusRoute?> routeInfo(String cityCode, String routeId) async {
     final items = (await _get('route', cityCode, {'route': routeId})).items;
     return items.isEmpty ? null : BusRoute.fromTago(items.first, cityCode);
