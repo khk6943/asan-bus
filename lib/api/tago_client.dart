@@ -51,6 +51,10 @@ class TagoClient {
   Future<List<BusRoute>> stopRoutes(String cityCode, String nodeId) async =>
       (await _get('stop-routes', cityCode, {'node': nodeId})).items.map((j) => BusRoute.fromTago(j, cityCode)).toList();
 
+  /// 기점 출발 시간표가 있는 노선들
+  Future<List<Timetable>> timetables(String cityCode) async =>
+      (await _get('timetables', cityCode)).items.map((j) => Timetable.fromJson(j, cityCode)).toList();
+
   Future<BusRoute?> routeInfo(String cityCode, String routeId) async {
     final items = (await _get('route', cityCode, {'route': routeId})).items;
     return items.isEmpty ? null : BusRoute.fromTago(items.first, cityCode);

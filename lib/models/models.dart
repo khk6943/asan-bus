@@ -177,6 +177,38 @@ class BusRoute {
   String get key => '$cityCode:$routeId';
 }
 
+/// 한 노선(한 방향)이 기점에서 떠나는 시각.
+class Timetable {
+  final String cityCode;
+  final String routeId;
+  final String checked; // 확인한 날 yyyy-MM-dd
+  final List<String> times; // HH:mm, 이른 순
+
+  const Timetable({required this.cityCode, required this.routeId, required this.checked, required this.times});
+
+  factory Timetable.fromJson(Map<String, dynamic> j, String cityCode) => Timetable(
+        cityCode: cityCode,
+        routeId: asString(j['routeid']),
+        checked: asString(j['checked']),
+        times: (j['times'] as List).map(asString).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {'cityCode': cityCode, 'routeid': routeId, 'checked': checked, 'times': times};
+
+  /// [now](한국 시각) 뒤에 처음 떠나는 시각. 오늘 더 없으면 null.
+  String? next(DateTime now) => times.where((t) => t.compareTo(_hm(now)) >= 0).firstOrNull;
+
+  /// 최근 1시간 안에 떠난 시각. 아직 도착 정보에 안 잡힌 버스가 있을 수 있다.
+  String? justLeft(DateTime now) {
+    int min(String t) => int.parse(t.substring(0, 2)) * 60 + int.parse(t.substring(3));
+    final at = min(_hm(now));
+    return times.where((t) => min(t) < at && at - min(t) <= 60).lastOrNull;
+  }
+
+  static String _hm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+}
+
 /// 노선이 지나는 정류장 (순서 포함).
 class RouteStop {
   final StopRef stop;

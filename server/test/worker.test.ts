@@ -49,6 +49,15 @@ test('도시 전체 정류장 목록', async () => {
   assert.equal(r.body.items.length, 2500);
 });
 
+test('시간표는 TAGO에 묻지 않고 준다', async () => {
+  const n = calls.length;
+  const r = await get('/v1/timetables?city=34040');
+  assert.equal(r.status, 200);
+  assert.ok(r.body.items.some((t: any) => t.routeid === 'ASB288000235' && t.times.includes('13:40')));
+  assert.deepEqual((await get('/v1/timetables?city=34010')).body.items, []);
+  assert.equal(calls.length, n);
+});
+
 test('잘못된 요청은 TAGO에 보내지 않는다', async () => {
   const n = calls.length;
   assert.equal((await get('/v1/arrivals?city=11&node=ASB1')).status, 400);

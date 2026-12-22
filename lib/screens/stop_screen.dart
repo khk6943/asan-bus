@@ -6,11 +6,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/tago_client.dart';
 import '../models/models.dart';
-import '../services/alarms.dart';
 import '../services/arrival_loader.dart';
 import '../services/favorites.dart';
 import '../services/search_index.dart';
 import '../services/stop_merger.dart';
+import '../services/timetables.dart';
 import '../widgets/common.dart';
 import '../widgets/refresh_strip.dart';
 import 'route_screen.dart';
@@ -40,7 +40,8 @@ class _StopScreenState extends State<StopScreen> {
   void initState() {
     super.initState();
     favorites.addListener(_onFav);
-    alarms.addListener(_onFav);
+    timetables.addListener(_onFav);
+    timetables.refreshIfOld(widget.api);
     _init();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_loading) return;
@@ -53,7 +54,7 @@ class _StopScreenState extends State<StopScreen> {
   void dispose() {
     _timer?.cancel();
     favorites.removeListener(_onFav);
-    alarms.removeListener(_onFav);
+    timetables.removeListener(_onFav);
     super.dispose();
   }
 
@@ -264,57 +265,6 @@ class _StopScreenState extends State<StopScreen> {
     );
   }
 
-  Widget _bell(String cityCode, String routeId, String routeNo) {
-    final nodeIds = _stop.members.map((m) => m.nodeId).toSet();
-    final active = alarms.arrivalFor(cityCode, routeId, nodeIds);
-    return IconButton(
-      tooltip: '도착 알림',
-      icon: Icon(active != null ? Icons.notifications_active : Icons.notifications_none,
-          color: active != null ? const Color(0xFF1E88E5) : null),
-      onPressed: () async {
-        if (active != null) {
-          alarms.removeArrival(active);
-          return;
-        }
-        final minutes = await showModalBottomSheet<int>(
-          context: context,
-          backgroundColor: Colors.white,
-          builder: (context) => SafeArea(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              ListTile(
-                title: Text('$routeNo번 도착 알림',
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: const Text('버스가 이만큼 남았을 때 알려드려요. 화면을 꺼도 알려줘요.'),
-              ),
-              for (final m in const [1, 3, 5, 10])
-                ListTile(
-                  leading: const Icon(Icons.alarm),
-                  title: Text('$m분 전'),
-                  onTap: () => Navigator.pop(context, m),
-                ),
-            ]),
-          ),
-        );
-        if (minutes == null) return;
-        final member = _stop.members.firstWhere((m) => m.cityCode == cityCode,
-            orElse: () => _stop.primary);
-        await alarms.addArrival(ArrivalAlarm(
-          cityCode: cityCode,
-          nodeId: member.nodeId,
-          stopName: _stop.name,
-          routeId: routeId,
-          routeNo: routeNo,
-          minutesBefore: minutes,
-        ));
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('$routeNo번 버스가 $minutes분 전에 오면 알려드릴게요')));
-        }
-      },
-    );
-  }
-
-
   void _openRoute(BusRoute route) => Navigator.push(
         context,
         MaterialPageRoute(
@@ -381,7 +331,6 @@ class _StopScreenState extends State<StopScreen> {
           ],
         ]),
       ]),
-      trailing: _bell(a.cityCode, a.routeId, a.routeNo),
       onTap: () => _openRoute(route ??
           BusRoute(cityCode: a.cityCode, routeId: a.routeId, routeNo: a.routeNo, routeType: a.routeType)),
     );
@@ -391,14 +340,24 @@ class _StopScreenState extends State<StopScreen> {
   Widget _waitingTile(BusRoute r) {
     // 정류장별 노선 목록에는 첫차·막차가 없어서 폰에 저장된 노선 목록에서 찾는다
     final times = searchIndex.route(r.cityCode, r.routeId) ?? r;
-    final status = _arrivals != null
-        ? '지금 오는 버스 없음'
-        : _error != null
-            ? '도착 정보를 받지 못했어요'
-            : '도착 정보 확인 중…';
+    final table = timetables.of(r);
+    final now = koreaNow();
+    final next = table?.next(now);
+    final left = table?.justLeft(now);
+    final departs = _arrivals != null && table != null;
+    final status = departs
+        ? (next != null ? '$next 기점 출발 예정' : '오늘 기점 출발 끝')
+        : _arrivals != null
+            ? '지금 오는 버스 없음'
+            : _error != null
+                ? '도착 정보를 받지 못했어요'
+                : '도착 정보 확인 중…';
     return ListTile(
       leading: RouteNoBadge(r.routeNo, r.routeType),
-      title: Text(status, style: const TextStyle(fontSize: 15, color: Colors.black54)),
+      title: Text(status,
+          style: departs && next != null
+              ? const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1565C0))
+              : const TextStyle(fontSize: 15, color: Colors.black54)),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _direction(r),
         Row(children: [
@@ -406,7 +365,9 @@ class _StopScreenState extends State<StopScreen> {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              times.firstBus.isNotEmpty && times.lastBus.isNotEmpty
+              table != null
+                  ? '기점 첫차 ${table.times.first} · 막차 ${table.times.last}'
+                  : times.firstBus.isNotEmpty && times.lastBus.isNotEmpty
                   ? '기점 첫차 ${formatHm(times.firstBus)} · 막차 ${formatHm(times.lastBus)}'
                   : r.routeType,
               overflow: TextOverflow.ellipsis,
@@ -414,8 +375,12 @@ class _StopScreenState extends State<StopScreen> {
             ),
           ),
         ]),
+        if (departs)
+          Text(
+            [if (left != null) '앞차 $left 출발', '${formatChecked(table.checked)} 기준 시간표'].join(' · '),
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
       ]),
-      trailing: _bell(r.cityCode, r.routeId, r.routeNo),
       onTap: () => _openRoute(r),
     );
   }

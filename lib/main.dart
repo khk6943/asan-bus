@@ -5,16 +5,13 @@ import 'screens/favorites_screen.dart';
 import 'screens/nearby_screen.dart';
 import 'screens/search_screen.dart';
 import 'screens/settings_screen.dart';
-import 'services/alarms.dart';
 import 'services/favorites.dart';
-import 'services/notifier.dart';
 import 'services/search_index.dart';
-import 'widgets/alarm_banner.dart';
+import 'services/timetables.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await favorites.load();
-  await Notifier.init();
   runApp(const AsanBusApp());
 }
 
@@ -93,8 +90,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   @override
   void initState() {
     super.initState();
-    alarms.api = _api;
     searchIndex.init(_api); // 검색 목록 (뒤에서)
+    timetables.init(_api);
   }
 
   @override
@@ -142,17 +139,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           ]),
         ),
       ),
-      body: Column(children: [
-        const AlarmBanner(),
-        Expanded(
-          child: IndexedStack(
-            index: _index,
-            children: [
-              for (var i = 0; i < pages.length; i++) _built.contains(i) ? pages[i] : const SizedBox(),
-            ],
-          ),
-        ),
-      ]),
+      body: IndexedStack(
+        index: _index,
+        children: [
+          for (var i = 0; i < pages.length; i++) _built.contains(i) ? pages[i] : const SizedBox(),
+        ],
+      ),
     );
   }
 }

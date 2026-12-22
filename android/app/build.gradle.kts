@@ -6,12 +6,10 @@ plugins {
 
 android {
     namespace = "kr.asanbus.asan_bus"
-    // flutter_local_notifications(androidx.core 1.19)가 37 이상을 요구
-    compileSdk = maxOf(flutter.compileSdkVersion, 37)
+    compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -48,9 +46,4 @@ kotlin {
 
 flutter {
     source = "../.."
-}
-
-dependencies {
-    // flutter_local_notifications 에 필요
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

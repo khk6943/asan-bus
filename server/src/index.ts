@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { SharedCache } from './cache.ts';
 import { CITIES, KINDS, pick } from './kinds.ts';
 import { TagoError, buildUrl, fetchItems, parseItems } from './tago.ts';
+import { TIMETABLES } from './timetables.ts';
 
 interface Env {
   BUS: DurableObjectNamespace<BusHub>;
@@ -144,6 +145,10 @@ export default {
     }
 
     const name = /^\/v1\/([a-z-]+)$/.exec(url.pathname)?.[1] ?? '';
+    // 시간표는 코드에 들어 있어서 TAGO에 묻지 않는다
+    if (name === 'timetables' && CITIES.includes(city)) {
+      return reply({ status: 200, body: JSON.stringify({ age: 0, stale: false, items: TIMETABLES[city] ?? [] }) });
+    }
     if (!Object.hasOwn(KINDS, name)) return reply(failure(404, '없는 주소'));
     if (!CITIES.includes(city)) return reply(failure(400, 'city가 잘못됨'));
     const idName = KINDS[name].id?.[0];

@@ -1,0 +1,80 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../api/tago_client.dart';
+import '../config.dart';
+import '../models/models.dart';
+
+/// 기점 출발 시간표. 서버에서 하루에 한 번 받아 폰에 저장해 둔다.
+class Timetables extends ChangeNotifier {
+  static const maxAge = Duration(days: 1);
+
+  Map<String, Timetable> _byRoute = {};
+  DateTime? _updatedAt;
+  bool _loading = false;
+
+  Timetable? of(BusRoute r) => _byRoute[r.key];
+
+  Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/timetables_v1.json');
+
+  Future<void> init(TagoClient api) async {
+    try {
+      final f = await _file();
+      if (await f.exists()) {
+        final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+        _set([
+          for (final t in j['items'] as List)
+            Timetable.fromJson(Map<String, dynamic>.from(t as Map), t['cityCode'] as String)
+        ], DateTime.parse(j['updatedAt'] as String));
+      }
+    } catch (_) {
+      // 깨진 파일이면 새로 받는다
+    }
+    await refreshIfOld(api);
+  }
+
+  Future<void> refreshIfOld(TagoClient api) async {
+    final at = _updatedAt;
+    if (_loading || at != null && DateTime.now().difference(at) < maxAge) return;
+    _loading = true;
+    try {
+      final all = await Future.wait(City.all.map((c) => api.timetables(c.code)));
+      final items = all.expand((e) => e).toList();
+      final now = DateTime.now();
+      _set(items, now);
+      final f = await _file();
+      await f.writeAsString(
+          jsonEncode({'updatedAt': now.toIso8601String(), 'items': [for (final t in items) t.toJson()]}));
+    } catch (_) {
+      // 못 받으면 저장된 시간표를 쓰고, 다음에 정류장을 열 때 다시 받는다
+    } finally {
+      _loading = false;
+    }
+  }
+
+  void _set(List<Timetable> items, DateTime at) {
+    _byRoute = {for (final t in items) '${t.cityCode}:${t.routeId}': t};
+    _updatedAt = at;
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void setForTest(List<Timetable> items) => _set(items, DateTime.now());
+}
+
+final timetables = Timetables();
+
+/// 폰의 시간대와 상관없이 한국 시각
+DateTime realKoreaNow() => DateTime.now().toUtc().add(const Duration(hours: 9));
+
+/// 시험에서 바꿀 수 있다
+DateTime Function() koreaNow = realKoreaNow;
+
+/// `2026-12-22` → `12월 22일`
+String formatChecked(String ymd) {
+  final d = DateTime.tryParse(ymd);
+  return d == null ? ymd : '${d.month}월 ${d.day}일';
+}
