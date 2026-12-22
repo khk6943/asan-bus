@@ -24,10 +24,5 @@ export function privacyHtml(source: string): string {
 </head><body>${body}</body></html>`;
 }
 
-/** 운영자 이름과 메일을 아직 안 적었으면 공개하지 않는다. */
-export const isDraft = (source: string) => source.includes('(출시 전에 적을 예정)');
-
-export function privacyPage(): Response {
-  if (isDraft(text)) return new Response('준비 중이에요', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
-  return new Response(privacyHtml(text), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' } });
-}
+export const privacyPage = () =>
+  new Response(privacyHtml(text), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' } });

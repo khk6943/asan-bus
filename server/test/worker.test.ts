@@ -1,7 +1,7 @@
 /** 실제 Workers 실행 환경(miniflare)에서 가짜 TAGO로 전체 흐름을 확인한다. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, rmSync } from 'node:fs';
+import { readdirSync, rmSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
 
@@ -85,13 +85,11 @@ test('측정용 주소와 사용량', async () => {
 });
 
 test('개인정보처리방침: 앱과 같은 글을 웹 페이지로 보여준다', async () => {
-  const source = readFileSync('../assets/privacy.txt', 'utf8');
   const res = await mf.dispatchFetch('http://x/privacy');
   const html = await res.text();
-  // 운영자와 메일을 적기 전에는 공개하지 않는다
-  if (source.includes('(출시 전에 적을 예정)')) return assert.equal(res.status, 404);
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type')!, /text\/html/);
   assert.match(html, /<h1>아산·천안 버스 개인정보처리방침<\/h1>/);
+  assert.match(html, /메일: [^<\s]+@/);
   assert.match(html, /<a href="https:\/\/osmfoundation.org\/wiki\/Privacy_Policy">/);
 });
