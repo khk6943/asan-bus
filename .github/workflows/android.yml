@@ -3,7 +3,7 @@ name: Android APK
 on:
   push:
     branches: ["**"]
-    paths-ignore: ["server/**", ".github/workflows/server.yml"]
+    paths-ignore: ["server/**", ".github/workflows/server.yml", ".github/workflows/check-arrivals.yml"]
   workflow_dispatch:
 
 jobs:
