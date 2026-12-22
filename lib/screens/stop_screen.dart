@@ -407,9 +407,10 @@ class _StopScreenState extends State<StopScreen> {
           Expanded(
             child: Text(
               times.firstBus.isNotEmpty && times.lastBus.isNotEmpty
-                  ? '기점 출발 첫차 ${formatHm(times.firstBus)} · 막차 ${formatHm(times.lastBus)}'
+                  ? '기점 첫차 ${formatHm(times.firstBus)} · 막차 ${formatHm(times.lastBus)}'
                   : r.routeType,
               overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
             ),
           ),
         ]),

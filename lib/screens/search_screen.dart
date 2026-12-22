@@ -195,13 +195,18 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
             ),
           ),
         ),
-        bottom: _hasResults
-            ? TabBar(controller: _tabs, tabs: [
-                Tab(text: '전체 ${(_routes?.length ?? 0) + (_stops?.length ?? 0)}'),
-                Tab(text: '버스 ${_routes?.length ?? 0}'),
-                Tab(text: '정류장 ${_stops?.length ?? 0}'),
-              ])
-            : null,
+        // bottom이 생겼다 없어졌다 하면 AppBar가 입력창을 새로 만들어서 숫자 키보드가 한글로 돌아간다.
+        // 그래서 결과가 없을 때도 높이 0으로 항상 둔다.
+        bottom: PreferredSize(
+          preferredSize: Size.fromHeight(_hasResults ? kTextTabBarHeight : 0),
+          child: _hasResults
+              ? TabBar(controller: _tabs, tabs: [
+                  Tab(text: '전체 ${(_routes?.length ?? 0) + (_stops?.length ?? 0)}'),
+                  Tab(text: '버스 ${_routes?.length ?? 0}'),
+                  Tab(text: '정류장 ${_stops?.length ?? 0}'),
+                ])
+              : const SizedBox.shrink(),
+        ),
       ),
       body: _body(),
     );

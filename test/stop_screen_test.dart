@@ -39,7 +39,7 @@ void main() {
     await open(tester, 'T1', []);
     expect(find.text('지금 오는 버스 없음'), findsNWidgets(2));
     expect(find.text('성환터미널 → 신휴3리구부엉골'), findsOneWidget);
-    expect(find.text('기점 출발 첫차 06:40 · 막차 20:10'), findsOneWidget);
+    expect(find.text('기점 첫차 06:40 · 막차 20:10'), findsOneWidget);
     expect(tester.getTopLeft(find.text('220')).dy, lessThan(tester.getTopLeft(find.text('240')).dy));
     await tester.pumpWidget(const SizedBox());
   });
