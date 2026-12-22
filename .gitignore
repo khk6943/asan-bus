@@ -56,3 +56,5 @@ server/node_modules/
 server/.wrangler/
 server/.dev.vars
 server/dist/
+server/*.txt
+server/stops.json
