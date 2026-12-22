@@ -3,7 +3,7 @@ name: 버스 정보 서버
 on:
   push:
     branches: ["**"]
-    paths: ["server/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "!server/*.mjs", ".github/workflows/server.yml"]
   workflow_dispatch:
 
 concurrency: asan-bus-server

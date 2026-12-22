@@ -49,11 +49,15 @@ class StopRoutesCache {
       _data['${s.cityCode}:${s.nodeId}'] ??= await api.stopRoutes(s.cityCode, s.nodeId);
 }
 
+/// 두 도시를 다니는 노선은 아산·천안 데이터에 앞 글자만 다른 id로 둘 다 있다.
+/// (900번: ASB285000244, CAB285000244) 앞 글자를 떼면 같은 노선인지 알 수 있다.
+String sharedRouteId(String routeId) => routeId.replaceFirst(RegExp(r'^[A-Z]+'), '');
+
 /// 도착 정보가 없는 노선만, 번호 순으로. 번호는 숫자 크기로 비교한다(20 → 100 → 1000).
 List<BusRoute> waitingRoutes(Iterable<BusRoute> routes, List<RouteArrivals> arrivals) {
-  final coming = {for (final a in arrivals) '${a.first.cityCode}:${a.first.routeId}'};
+  final seen = {for (final a in arrivals) sharedRouteId(a.first.routeId)};
   int number(BusRoute r) => int.tryParse(RegExp(r'\d+').stringMatch(r.routeNo) ?? '') ?? 1 << 30;
-  return routes.where((r) => !coming.contains(r.key)).toList()
+  return routes.where((r) => seen.add(sharedRouteId(r.routeId))).toList()
     ..sort((a, b) {
       final c = number(a).compareTo(number(b));
       return c != 0 ? c : a.routeNo.compareTo(b.routeNo);
@@ -93,7 +97,13 @@ List<RouteArrivals> groupArrivals(Iterable<Arrival> arrivals) {
   for (final a in arrivals) {
     byRoute.putIfAbsent('${a.cityCode}:${a.routeId}', () => []).add(a);
   }
-  return byRoute.values.map((l) {
+  // 두 도시 데이터에 같은 노선이 있으면 버스가 더 많이 나온 쪽만
+  final shared = <String, List<Arrival>>{};
+  for (final l in byRoute.values) {
+    final id = sharedRouteId(l.first.routeId);
+    if (l.length > (shared[id]?.length ?? 0)) shared[id] = l;
+  }
+  return shared.values.map((l) {
     l.sort((a, b) => a.arrTimeSec.compareTo(b.arrTimeSec));
     return RouteArrivals(l);
   }).toList()
