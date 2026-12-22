@@ -8,7 +8,7 @@
 
 ## 시간표 바꾸기
 
-TAGO에는 기점 출발 시각이 없어서 `src/timetables.ts`에 적는다. 아산 출처는 [아산시 버스정보시스템](https://bus.asan.go.kr/web/bus_timetable)과 [대중교통과 카카오톡 채널](https://pf.kakao.com/_iVxjSG/posts), 천안 출처는 [천안교통정보센터](https://its.cheonan.go.kr/bis/timeTable.do)이다. 한 노선만 고칠 때는 그 줄의 시각을 고치고 맨 뒤에 확인한 날을 붙인다(`t('288000025', '220', '...', '0640 1005', { checked: '2027-01-04' })`, 천안 노선은 `{ ...CHEONAN_SITE, checked: '...' }`). 푸시하면 앱이 하루 안에 새로 받는다. 추측한 시각은 넣지 않는다. 공휴일(`HOLIDAYS`)은 해마다 더한다.
+TAGO에는 기점 출발 시각이 없어서 `src/timetables.ts`에 적는다. 아산 출처는 [아산시 버스정보시스템](https://bus.asan.go.kr/web/bus_timetable)과 [대중교통과 카카오톡 채널](https://pf.kakao.com/_iVxjSG/posts), 천안 출처는 [천안교통정보센터](https://its.cheonan.go.kr/bis/timeTable.do)와 [천안시청 카카오톡 채널](https://pf.kakao.com/_QBxaUxl/posts)이다. 한 노선만 고칠 때는 그 줄의 시각을 고치고 맨 뒤에 확인한 날을 붙인다(`t('288000025', '220', '...', '0640 1005', { checked: '2027-01-04' })`, 천안 노선은 `{ ...CHEONAN_SITE, checked: '...' }`). 푸시하면 앱이 하루 안에 새로 받는다. 추측한 시각은 넣지 않는다. 공휴일(`HOLIDAYS`)은 해마다 더한다.
 
 ## 올리기
 
