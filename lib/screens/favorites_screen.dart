@@ -90,6 +90,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+        const _GestureGuide(),
         if (favorites.stops.isNotEmpty)
           _Header('정류장', trailing: _updatedAt == null ? null : '${_hm(_updatedAt!)} 기준'),
         for (final s in favorites.stops) _stopCard(s),
@@ -105,11 +106,6 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
               child: routeTile(context, r, widget.api),
             ),
           ),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Text('아래로 당기면 새로고침, 왼쪽으로 밀면 삭제돼요',
-              style: TextStyle(fontSize: 12, color: Colors.grey)),
-        ),
       ]),
     );
   }
@@ -198,6 +194,55 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
         child: const Icon(Icons.delete, color: Colors.white),
+      );
+}
+
+/// 목록 맨 위 안내: 당겨서 새로고침, 밀어서 삭제
+class _GestureGuide extends StatelessWidget {
+  const _GestureGuide();
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+        padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: Row(children: [
+          _GestureTile(Icons.arrow_downward_rounded, '당기면 ', '새로고침', Color(0xFF1565C0)),
+          SizedBox(width: 8),
+          _GestureTile(Icons.arrow_back_rounded, '왼쪽으로 밀면 ', '삭제', Color(0xFFC62828)),
+        ]),
+      );
+}
+
+class _GestureTile extends StatelessWidget {
+  final IconData icon;
+  final String gesture;
+  final String result;
+  final Color color;
+  const _GestureTile(this.icon, this.gesture, this.result, this.color);
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          // 글자를 크게 쓰는 폰에서도 한 줄에 들어가게 줄인다
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(children: [
+              Icon(icon, color: color, size: 18),
+              const SizedBox(width: 4),
+              Text.rich(
+                TextSpan(text: gesture, children: [
+                  TextSpan(text: result, style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+                ]),
+                style: const TextStyle(fontSize: 13),
+              ),
+            ]),
+          ),
+        ),
       );
 }
 
