@@ -4,6 +4,7 @@ set -u
 app=kr.asanbus.asan_bus
 mkdir -p screenshots
 adb shell settings put system time_12_24 24
+adb shell cmd alarm set-timezone Asia/Seoul
 adb shell settings put global sysui_demo_allowed 1
 demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" >/dev/null; }
 demo enter
@@ -24,6 +25,8 @@ flutter test integration_test/screenshots_test.dart -d emulator-5554 -r expanded
   case "$line" in
     *"SHOT "*)
       name=$(printf '%s' "${line##*SHOT }" | tr -cd 'a-z0-9-')
+      demo clock -e hhmm "$(TZ=Asia/Seoul date +%H%M)" </dev/null
+      sleep 0.5
       adb exec-out screencap -p > "screenshots/$name.png" </dev/null ;;
   esac
 done

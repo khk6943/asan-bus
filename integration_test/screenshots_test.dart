@@ -2,6 +2,7 @@
 import 'package:asan_bus/main.dart' as app;
 import 'package:asan_bus/screens/favorites_screen.dart';
 import 'package:asan_bus/screens/nearby_screen.dart';
+import 'package:asan_bus/screens/route_screen.dart';
 import 'package:asan_bus/screens/search_screen.dart';
 import 'package:asan_bus/services/favorites.dart';
 import 'package:asan_bus/services/search_index.dart';
@@ -67,14 +68,15 @@ void main() {
     final routeCard = find.descendant(of: find.byType(FavoritesScreen), matching: find.byType(RouteNoBadge));
     await tester.scrollUntilVisible(routeCard, 200,
         scrollable: find.descendant(of: find.byType(FavoritesScreen), matching: find.byType(Scrollable)).first);
+    await tester.ensureVisible(routeCard);
+    await wait(2);
     await tester.tap(routeCard);
     await wait(25);
+    expect(find.byType(RouteScreen), findsOneWidget);
     await shot('route');
-    if (find.text('운행시간표').evaluate().isNotEmpty) {
-      await tester.tap(find.text('운행시간표'));
-      await wait(4);
-      await shot('timetable');
-    }
+    await tester.tap(find.text('운행시간표'));
+    await wait(4);
+    await shot('timetable');
     await home();
 
     await tester.tap(find.text('내 주변'));
