@@ -226,7 +226,7 @@ class _StopScreenState extends State<StopScreen> {
   /// 목록에 "곧 도착"으로 보이는 버스 수
   int _soonCount() => (_arrivals ?? const <RouteArrivals>[])
       .expand((r) => r.all)
-      .where((a) => isSoon(a.arrTimeSec, a.stopsAway))
+      .where(isSoon)
       .length;
 
   Widget _header() {
@@ -321,7 +321,7 @@ class _StopScreenState extends State<StopScreen> {
       leading: RouteNoBadge(a.routeNo, a.routeType),
       // 글자를 크게 쓰는 폰에서는 잘리지 않고 다음 줄로 넘어간다
       title: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Text(formatArrival(a.arrTimeSec, a.stopsAway),
+        Text(formatArrival(a),
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Color(0xFFD32F2F))),
         Text('${a.stopsAway}정류장 전', style: const TextStyle(fontSize: 13)),
         if (a.lowFloor) const LowFloorChip(),
@@ -332,7 +332,7 @@ class _StopScreenState extends State<StopScreen> {
           CityChip(cityName(a.cityCode)),
           Text(a.routeType),
           if (next != null)
-            Text('·  다음 ${formatArrival(next.arrTimeSec, next.stopsAway)}${next.lowFloor ? ' (저상)' : ''}'),
+            Text('·  다음 ${formatArrival(next)}${next.lowFloor ? ' (저상)' : ''}'),
         ]),
       ]),
       onTap: () => _openRoute(route ??

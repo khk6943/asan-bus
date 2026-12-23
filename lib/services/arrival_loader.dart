@@ -124,6 +124,12 @@ void prefetchArrivals(TagoClient api, Iterable<MergedStop> stops) {
   }
 }
 
+/// 먼저 오는 순. 시간을 모르는 버스는 뒤로.
+int _bySoonest(Arrival a, Arrival b) {
+  if (a.noTime != b.noTime) return a.noTime ? 1 : -1;
+  return a.noTime ? a.stopsAway.compareTo(b.stopsAway) : a.arrTimeSec.compareTo(b.arrTimeSec);
+}
+
 List<RouteArrivals> groupArrivals(Iterable<Arrival> arrivals) {
   // 두 도시를 다니는 노선은 아산 데이터에 아산 회사 버스만, 천안 데이터에 천안 회사 버스만 나온다
   // (900·910번, 2026-12-23 확인). 그래서 양쪽을 합쳐야 먼저 오는 버스가 빠지지 않는다.
@@ -136,8 +142,8 @@ List<RouteArrivals> groupArrivals(Iterable<Arrival> arrivals) {
     if (!twice) l.add(a);
   }
   return byRoute.values.map((l) {
-    l.sort((a, b) => a.arrTimeSec.compareTo(b.arrTimeSec));
+    l.sort(_bySoonest);
     return RouteArrivals(l);
   }).toList()
-    ..sort((a, b) => a.first.arrTimeSec.compareTo(b.first.arrTimeSec));
+    ..sort((a, b) => _bySoonest(a.first, b.first));
 }

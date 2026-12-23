@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropPassed, markSince, nearRoutes, withoutSince } from '../src/passed.ts';
+import { dropPassed, markNoTime, markSince, nearRoutes, withoutSince } from '../src/passed.ts';
 
 const stops = Array.from({ length: 40 }, (_, i) => ({ nodeid: `S${i + 1}`, nodeord: i + 1 }));
 const bus = (nodeord: number) => ({ nodeord });
@@ -53,6 +53,22 @@ test('시간이 흘러도 버스가 있는 자리보다 앞서 줄이지 않는�
   // 기점에 서 있는 버스는 시간만 흘러 "곧 도착"이 되지 않는다
   assert.deepEqual(dropPassed([old], [bus(16)], stops, 'S20', 240_000), [arr(300, 4)]);
   assert.deepEqual(dropPassed([old], [bus(18)], stops, 'S20', 50_000), [arr(200, 2)]);
+});
+
+test('기점에 있는 버스가 말이 안 되게 빨리 온다고 하면 시간을 믿지 않는다 (2026-12-24 430번)', () => {
+  assert.deepEqual(markNoTime([arr(787, 25)], stops, 'S26'), [{ ...arr(787, 25), notime: 1 }]);
+  assert.deepEqual(markNoTime([arr(2230, 35)], stops, 'S36'), [arr(2230, 35)]); // 200번: 맞는 시간
+  assert.deepEqual(markNoTime([arr(820, 25)], stops, 'S30'), [arr(820, 25)]); // 기점이 아니다
+  assert.deepEqual(markNoTime([arr(820, 25)], [], 'S26'), [arr(820, 25)]);
+});
+
+test('올 때가 한참 지났는데 위치에 없는 버스는 뺀다 (2026-12-24 991번, 종점 앞)', () => {
+  const late = { ...arr(27, 1), since: 0 };
+  const next = { ...arr(1998, 27), since: 80_000 };
+  assert.equal(dropPassed([late, next], [bus(13)], stops, 'S39', 60_000).length, 2);
+  assert.deepEqual(dropPassed([late, next], [bus(13)], stops, 'S39', 100_000), [arr(1924, 26)]);
+  // 위치에 보이면 늦어도 남긴다
+  assert.equal(dropPassed([late], [bus(38)], stops, 'S39', 100_000).length, 1);
 });
 
 test('지나간 버스가 보이지 않으면 빼지 않는다', () => {

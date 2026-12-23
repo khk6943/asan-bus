@@ -41,10 +41,35 @@ export function markSince(items: Item[], before: { at: number; items: Item[] } |
   return items.map((a) => ({ ...a, since: seen.get(key(a)) ?? now }));
 }
 
+/** 이보다 빨리(정류장마다 초) 온다는 기점 버스의 시간은 믿지 않는다. 달리는 버스는 정류장마다 40~100초 걸린다. */
+const ORIGIN_MIN_PACE = 40;
+/** 다 왔어야 할 때에서 이만큼(초) 지났는데 위치에도 없으면 지나간 것으로 본다. 종점 가까이에서는 지나간 버스가 위치에서 바로 사라진다. */
+const OVERDUE_SEC = 60;
+
+export const tooFast = (a: Item) => num(a.arrtime) < num(a.arrprevstationcnt) * ORIGIN_MIN_PACE;
+
+/**
+ * 기점에 있는 버스에는 TAGO가 거리와 상관없이 820초쯤을 준다. 25정류장 앞에서도 13분이라고 했다가 떠나면 30분으로 바뀐다
+ * (2026-12-24 430번, 500번). 그런 시간에는 notime을 달아서 앱이 몇 분이라고 말하지 않게 한다.
+ */
+export function markNoTime(arrivals: Item[], stops: Item[], node: string): Item[] {
+  if (stops.length === 0) return arrivals;
+  const origin = Math.min(...stops.map((s) => num(s.nodeord)));
+  const here = stops.filter((s) => s.nodeid === node).map((s) => num(s.nodeord));
+  return arrivals.map((a) => {
+    const away = num(a.arrprevstationcnt);
+    const wrong = away > 0 && here.some((o) => o - away === origin) && tooFast(a);
+    return wrong ? { ...a, notime: 1 } : a;
+  });
+}
+
+const goneSec = (a: Item, at: number) => (a.since === undefined ? 0 : Math.max(0, Math.round((at - num(a.since)) / 1000)));
+
 /** 위치를 모르는 버스의 남은 시간. at은 TAGO에서 이 답을 받은 때 */
-export function withoutSince({ since, ...a }: Item, at: number): Item {
+export function withoutSince(item: Item, at: number): Item {
+  const { since, ...a } = item;
   const said = num(a.arrtime);
-  const gone = since === undefined ? 0 : Math.max(0, Math.round((at - num(since)) / 1000));
+  const gone = goneSec(item, at);
   if (gone === 0 || !(said > 0)) return a;
   return { ...a, arrtime: Math.max(said - gone, Math.min(said, MIN_SEC)) };
 }
@@ -74,7 +99,9 @@ export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node:
 
   // 버스는 앞으로만 가므로, 모자라는 만큼 가장 가깝다던 버스부터 지나간 것이다. 멀리 있다던 버스는 벌써 지나갔을 수 없다.
   const near = byDistance.filter((a) => num(a.arrtime) <= NEAR_SEC).length;
-  const kept = byDistance.slice(Math.min(passed, near, Math.max(0, byDistance.length - coming.length)));
+  let kept = byDistance.slice(Math.min(passed, near, Math.max(0, byDistance.length - coming.length)));
+  let unseen = kept.length - coming.length;
+  kept = kept.filter((a) => !(unseen > 0 && num(a.arrtime) <= NEAR_SEC && goneSec(a, at) > num(a.arrtime) + OVERDUE_SEC && unseen--));
   if (kept.length !== coming.length) return plain(kept);
   return kept.map((a, i) => {
     const said = num(a.arrprevstationcnt);

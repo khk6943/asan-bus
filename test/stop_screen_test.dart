@@ -99,6 +99,18 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('시간을 믿을 수 없는 버스는 몇 정류장 전인지만 보여주고 뒤에 둔다', (tester) async {
+    await open(tester, 'T12', [
+      {'routeid': 'ASB288000238', 'routeno': 240, 'routetp': '간선버스', 'arrtime': 787, 'arrprevstationcnt': 25, 'vehicletp': '', 'notime': 1},
+      {'routeid': 'ASB288000235', 'routeno': 220, 'routetp': '간선버스', 'arrtime': 900, 'arrprevstationcnt': 9, 'vehicletp': ''},
+    ]);
+    expect(find.text('시간 확인 중'), findsOneWidget);
+    expect(find.text('25정류장 전'), findsOneWidget);
+    expect(find.text('13분'), findsNothing);
+    expect(tester.getTopLeft(find.text('220')).dy, lessThan(tester.getTopLeft(find.text('240')).dy));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('도착 정보를 못 받으면 5초쯤 뒤에 스스로 다시 받는다', (tester) async {
     var broken = true;
     const stop = StopRef(cityCode: '34010', nodeId: 'T9', nodeNo: '2327', name: '코스트코', lat: 36.8, lng: 127.1);

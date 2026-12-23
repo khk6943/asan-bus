@@ -159,11 +159,12 @@ String formatHm(String raw) {
   return '${p.substring(0, 2)}:${p.substring(2, 4)}';
 }
 
-bool isSoon(int seconds, int stopsAway) => seconds < 60 || stopsAway <= 1 && seconds < 120;
+bool isSoon(Arrival a) => !a.noTime && (a.arrTimeSec < 60 || a.stopsAway <= 1 && a.arrTimeSec < 120);
 
-String formatArrival(int seconds, int stopsAway) {
-  if (isSoon(seconds, stopsAway)) return '곧 도착';
-  return '${seconds ~/ 60}분';
+String formatArrival(Arrival a) {
+  if (a.noTime) return '시간 확인 중';
+  if (isSoon(a)) return '곧 도착';
+  return '${a.arrTimeSec ~/ 60}분';
 }
 
 String stopSubtitle(MergedStop s) {

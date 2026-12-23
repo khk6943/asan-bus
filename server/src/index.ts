@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { SharedCache, type Result } from './cache.ts';
 import { CITIES, KINDS, pick, type Kind } from './kinds.ts';
-import { dropPassed, markSince, nearRoutes, withoutSince } from './passed.ts';
+import { dropPassed, markNoTime, markSince, nearRoutes, tooFast, withoutSince } from './passed.ts';
 import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
 import { HOLIDAYS, TIMETABLES } from './timetables.ts';
@@ -95,6 +95,13 @@ export class BusHub extends DurableObject<Env> {
     let items: Item[] = JSON.parse(r.json);
     const at = Date.now() - r.age * 1000;
     const routes = nearRoutes(items);
+    for (const route of new Set(items.filter(tooFast).map((a) => String(a.routeid)))) {
+      const key = `route-stops:${city}:${route}`;
+      const stops = this.cache.peek(key, KINDS['route-stops'].stale);
+      if (stops) items = [...items.filter((a) => a.routeid !== route), ...markNoTime(items.filter((a) => a.routeid === route), JSON.parse(stops), node)];
+      // 정류장 목록은 거의 안 바뀐다. 뒤에서 받아 두면 다음 답부터 쓴다.
+      else if (this.used('route') < VERIFY_BUDGET) this.ctx.waitUntil(this.load('route-stops', city, route, false, apiKey).catch(() => {}));
+    }
     let unverified = false;
     const canAsk = this.used('location') < VERIFY_BUDGET && this.used('route') < VERIFY_BUDGET;
     const saved = (route: string, busAge: number) => {

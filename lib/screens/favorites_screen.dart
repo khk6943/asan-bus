@@ -172,13 +172,13 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                     spacing: 6,
                     children: [
                       Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                        Text(formatArrival(r.first.arrTimeSec, r.first.stopsAway),
+                        Text(formatArrival(r.first),
                             style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFE53935))),
                         Text('${r.first.stopsAway}정류장 전', style: const TextStyle(fontSize: 12, color: Colors.grey)),
                         if (r.first.lowFloor) const LowFloorChip(),
                       ]),
                       if (r.second != null)
-                        Text('다음 ${formatArrival(r.second!.arrTimeSec, r.second!.stopsAway)}',
+                        Text('다음 ${formatArrival(r.second!)}',
                             style: const TextStyle(fontSize: 12, color: Colors.grey)),
                     ],
                   ),
