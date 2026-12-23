@@ -1,0 +1,66 @@
+name: 버스 정보 서버
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["server/**", "!server/*.mjs", "assets/privacy.txt", ".github/workflows/server.yml"]
+  workflow_dispatch:
+
+concurrency: asan-bus-server
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      # 저장소 Settings → Secrets and variables → Actions 에 두 값이 있어야 서버에 올린다
+      - id: ready
+        env:
+          CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TAGO: ${{ secrets.TAGO_API_KEY }}
+        run: |
+          [ -n "$CF" ] || echo "::notice::CLOUDFLARE_API_TOKEN 이 아직 없어서 올리지 않았어요"
+          [ -n "$TAGO" ] || echo "::notice::TAGO_API_KEY 가 아직 없어서 올리지 않았어요"
+          if [ -n "$CF" ] && [ -n "$TAGO" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Cloudflare에 올리기
+        if: steps.ready.outputs.ok == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # 비워 두면 토큰으로 찾는다
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TAGO_API_KEY: ${{ secrets.TAGO_API_KEY }}
+        run: |
+          set -o pipefail
+          cf() { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4$1" "${@:2}"; }
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            CLOUDFLARE_ACCOUNT_ID=$(cf /accounts | jq -r '.result[0].id // empty')
+            [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::토큰으로 Cloudflare 계정을 찾지 못했어요. 토큰을 확인해 주세요."; exit 1; }
+          fi
+          echo "::add-mask::$CLOUDFLARE_ACCOUNT_ID"
+          export CLOUDFLARE_ACCOUNT_ID
+          # 새 계정은 workers.dev 주소가 아직 없을 수 있다
+          sub=/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain
+          if [ -z "$(cf "$sub" | jq -r '.result.subdomain // empty')" ]; then
+            cf "$sub" -X PUT -H 'content-type: application/json' -d "{\"subdomain\":\"bus-$(openssl rand -hex 4)\"}" | jq '{success, errors}'
+          fi
+          DIAG_TOKEN=$(openssl rand -hex 24)
+          echo "::add-mask::$DIAG_TOKEN"
+          npx wrangler deploy | tee deploy.log
+          jq -n --arg t "$TAGO_API_KEY" --arg d "$DIAG_TOKEN" '{TAGO_API_KEY: $t, DIAG_TOKEN: $d}' | npx wrangler secret bulk
+          echo "DIAG_TOKEN=$DIAG_TOKEN" >> "$GITHUB_ENV"
+          echo "SERVER=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)" >> "$GITHUB_ENV"
+
+      - name: 속도 재기
+        if: steps.ready.outputs.ok == 'true'
+        run: ./diag.sh

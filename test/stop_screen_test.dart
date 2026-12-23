@@ -1,0 +1,144 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:asan_bus/api/tago_client.dart';
+import 'package:asan_bus/models/models.dart';
+import 'package:asan_bus/screens/stop_screen.dart';
+import 'package:asan_bus/services/search_index.dart';
+import 'package:asan_bus/services/timetables.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// 실제 1117번 정류장에 서는 노선 (서버 답, 2026-12-22)
+const routes = [
+  {'routeid': 'ASB288000238', 'routeno': 240, 'routetp': '간선버스', 'startnodenm': '성환터미널', 'endnodenm': '아산시평생학습관'},
+  {'routeid': 'ASB288000235', 'routeno': 220, 'routetp': '간선버스', 'startnodenm': '성환터미널', 'endnodenm': '신휴3리구부엉골'},
+];
+
+Future<void> open(WidgetTester tester, String nodeId, List<Map<String, dynamic>> arrivals) async {
+  final stop = StopRef(cityCode: '34040', nodeId: nodeId, nodeNo: '1117', name: '쌍용초등학교 입구', lat: 36.9, lng: 127.1);
+  searchIndex.setForTest([
+    stop
+  ], const [
+    BusRoute(cityCode: '34040', routeId: 'ASB288000235', routeNo: '220', firstBus: '0640', lastBus: '2010'),
+  ]);
+  final api = TagoClient(
+    base: 'https://s.example',
+    httpClient: MockClient((req) async {
+      final items = req.url.path.endsWith('stop-routes')
+          ? routes
+          : req.url.path.endsWith('timetables')
+              ? const <Map<String, dynamic>>[]
+              : arrivals;
+      return http.Response.bytes(utf8.encode(jsonEncode({'age': 0, 'stale': false, 'items': items})), 200);
+    }),
+  );
+  await tester.pumpWidget(MaterialApp(home: StopScreen(stop: MergedStop([stop]), api: api)));
+  await tester.pump(const Duration(milliseconds: 100));
+  await tester.pump(const Duration(milliseconds: 100));
+}
+
+void main() {
+  tearDown(() {
+    timetables.setForTest(const []);
+    koreaNow = realKoreaNow;
+  });
+
+  testWidgets('오는 버스가 없으면 다음 출발 대기 시각을 보여준다', (tester) async {
+    timetables.setForTest(const [
+      Timetable(routeId: 'ASB288000235', start: '성환터미널', checked: '2026-12-22', times: ['09:40', '13:40', '17:40', '21:20']),
+    ]);
+    koreaNow = () => DateTime.utc(2026, 12, 22, 12, 45);
+    await open(tester, 'T3', []);
+    expect(find.text('13시 40분 출발 대기'), findsOneWidget);
+    expect(find.text('12월 22일 기준 시간표'), findsOneWidget);
+    expect(find.text('지금 오는 버스 없음'), findsOneWidget); // 시간표가 없는 240번
+
+    // 방금 떠난 버스가 있으면 함께 알려준다
+    koreaNow = () => DateTime.utc(2026, 12, 22, 13, 50);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('17시 40분 출발 대기'), findsOneWidget);
+    expect(find.text('앞차 13:40 출발 · 12월 22일 기준 시간표'), findsOneWidget);
+
+    koreaNow = () => DateTime.utc(2026, 12, 22, 23, 0);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('내일 09시 40분 출발 대기'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('오는 버스가 없어도 정류장의 모든 노선을 번호 순으로 보여준다', (tester) async {
+    await open(tester, 'T1', []);
+    expect(find.text('지금 오는 버스 없음'), findsNWidgets(2));
+    expect(find.text('성환터미널 → 신휴3리구부엉골'), findsOneWidget);
+    expect(find.text('기점 첫차 06:40 · 막차 20:10'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('220')).dy, lessThan(tester.getTopLeft(find.text('240')).dy));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('오는 버스가 맨 위, 나머지 노선은 아래', (tester) async {
+    await open(tester, 'T2', [
+      {'routeid': 'ASB288000238', 'routeno': 240, 'routetp': '간선버스', 'arrtime': 300, 'arrprevstationcnt': 4, 'vehicletp': '일반차량'}
+    ]);
+    expect(find.text('240'), findsOneWidget);
+    expect(find.text('4정류장 전'), findsOneWidget);
+    expect(find.text('지금 오는 버스 없음'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('240')).dy, lessThan(tester.getTopLeft(find.text('220')).dy));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('도착 정보를 못 받으면 5초쯤 뒤에 스스로 다시 받는다', (tester) async {
+    var broken = true;
+    const stop = StopRef(cityCode: '34010', nodeId: 'T9', nodeNo: '2327', name: '코스트코', lat: 36.8, lng: 127.1);
+    searchIndex.setForTest(const [stop], const []);
+    final api = TagoClient(
+      base: 'https://s.example',
+      httpClient: MockClient((req) async => broken
+          ? http.Response('{"error":"x"}', 502)
+          : http.Response.bytes(
+              utf8.encode(jsonEncode({'age': 0, 'stale': false, 'items': req.url.path.endsWith('stop-routes') ? routes : []})), 200)),
+    );
+    await tester.pumpWidget(MaterialApp(home: StopScreen(stop: const MergedStop([stop]), api: api)));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.textContaining('공공데이터 서버가 바빠요'), findsOneWidget);
+    broken = false;
+    for (var i = 0; i < 7; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.textContaining('공공데이터 서버가 바빠요'), findsNothing);
+    expect(find.text('240'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('새 정보를 기다리는 동안 직전 정보를 몇 초 전 것인지와 함께 보여준다', (tester) async {
+    const stop = StopRef(cityCode: '34040', nodeId: 'T10', nodeNo: '1', name: '정류장', lat: 36.8, lng: 127.1);
+    searchIndex.setForTest(const [stop], const []);
+    final fresh = Completer<void>();
+    http.Response answer(int age, bool stale, List<Object> items) =>
+        http.Response.bytes(utf8.encode(jsonEncode({'age': age, 'stale': stale, 'items': items})), 200);
+    Map<String, Object> bus(int sec) =>
+        {'routeid': 'ASB288000238', 'routeno': 240, 'routetp': '간선버스', 'arrtime': sec, 'arrprevstationcnt': 4, 'vehicletp': ''};
+    final api = TagoClient(
+      base: 'https://s.example',
+      httpClient: MockClient((req) async {
+        if (req.url.path.endsWith('stop-routes')) return answer(0, false, routes);
+        if (!req.url.queryParameters.containsKey('wait')) return answer(70, true, [bus(400)]);
+        await fresh.future;
+        return answer(0, false, [bus(700)]);
+      }),
+    );
+    await tester.pumpWidget(MaterialApp(home: StopScreen(stop: const MergedStop([stop]), api: api)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('1분 10초 전 정보 · 새로 받는 중…'), findsOneWidget);
+    expect(find.text('5분'), findsOneWidget); // 400초 - 70초
+    fresh.complete();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('방금 받은 정보'), findsOneWidget);
+    expect(find.text('11분'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+}

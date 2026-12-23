@@ -1,5 +1,3 @@
-import 'package:shared_preferences/shared_preferences.dart';
-
 /// 지원하는 도시. TAGO cityCode 기준.
 class City {
   final String code;
@@ -16,39 +14,16 @@ class City {
   static bool isSupported(String code) => all.any((c) => c.code == code);
 }
 
-/// 공공데이터포털 API 키.
-///
-/// 1순위: 앱 설정 화면에서 입력한 키 (기기에만 저장)
-/// 2순위: 빌드할 때 `--dart-define=TAGO_API_KEY=...` 로 넣은 키
-/// 키는 절대 저장소에 커밋하지 않는다.
-class ApiKeyStore {
-  static const _prefKey = 'tago_api_key';
-  static const buildTimeKey = String.fromEnvironment('TAGO_API_KEY');
+/// 버스 정보 서버 주소 (저장소의 server/). API 키는 서버에만 있다.
+const serverUrl = String.fromEnvironment('SERVER_URL',
+    defaultValue: 'https://asan-bus.bus-28875285.workers.dev');
 
-  static String? _cached;
+/// GitHub가 앱을 만든 순서 번호. 폰에 어떤 버전이 깔렸는지 확인할 때 쓴다.
+const buildNumber = String.fromEnvironment('BUILD_NUMBER', defaultValue: '개발용');
 
-  static Future<String> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(_prefKey)?.trim() ?? '';
-    _cached = saved.isNotEmpty ? saved : buildTimeKey.trim();
-    return _cached!;
-  }
-
-  static String get current => _cached ?? buildTimeKey.trim();
-
-  static bool get hasKey => current.isNotEmpty;
-
-  static Future<void> save(String key) async {
-    final prefs = await SharedPreferences.getInstance();
-    final trimmed = key.trim();
-    if (trimmed.isEmpty) {
-      await prefs.remove(_prefKey);
-    } else {
-      await prefs.setString(_prefKey, trimmed);
-    }
-    await load();
-  }
-}
+/// 사람이 보는 앱 버전. pubspec.yaml의 version과 같아야 한다(테스트가 확인).
+const appVersion = '1.0.0';
+const appVersionLabel = '$appVersion ($buildNumber)';
 
 /// 지도 기본 위치: 아산시청
 const double defaultLat = 36.7898;

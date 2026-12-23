@@ -64,6 +64,10 @@ class MergedStop {
   /// 즐겨찾기 등에서 쓰는 고유 키
   String get key => members.map((m) => '${m.cityCode}:${m.nodeId}').join('|');
 
+  /// 같은 곳인지. 어디서 열었는지에 따라 묶인 순서나 개수가 달라도 정류장 하나만 같으면 같은 곳이다.
+  bool isSamePlace(MergedStop other) =>
+      members.any((a) => other.members.any((b) => a.cityCode == b.cityCode && a.nodeId == b.nodeId));
+
   String get cityLabel => members.map((m) => City.nameOf(m.cityCode)).toSet().join('·');
 
   String get nodeNoLabel =>
@@ -77,6 +81,24 @@ class MergedStop {
       (j['members'] as List).map((e) => StopRef.fromJson(Map<String, dynamic>.from(e))).toList());
 
   Map<String, dynamic> toJson() => {'members': members.map((m) => m.toJson()).toList()};
+}
+
+/// 한 번에 받은 도착 정보. [at]은 공공데이터에서 받은 때이고, 남은 시간은 그때 기준이다.
+class ArrivalSnapshot {
+  final DateTime at;
+  final List<Arrival> _arrivals;
+  const ArrivalSnapshot(this.at, this._arrivals);
+
+  Duration get age => DateTime.now().difference(at);
+
+  /// 지난 시간만큼 남은 시간을 줄이고, 이미 지나간 버스는 뺀다.
+  List<Arrival> get arrivals {
+    final passed = age.inSeconds;
+    return [
+      for (final a in _arrivals)
+        if (a.arrTimeSec - passed > -30) a.withArrTime(a.arrTimeSec - passed)
+    ];
+  }
 }
 
 /// 정류장 도착 예정 정보 한 건 (버스 한 대).
@@ -175,6 +197,111 @@ class BusRoute {
       };
 
   String get key => '$cityCode:$routeId';
+}
+
+/// 한 노선(한 방향)이 기점에서 떠나는 시각.
+class Timetable {
+  final String routeId;
+  final String start; // 떠나는 곳
+  final String checked; // 확인한 날 yyyy-MM-dd
+  final List<String> times; // HH:mm, 이른 순
+  final Set<String> weekdayOnly; // 토·일·공휴일에 쉬는 시각
+  final Set<String> schoolOnly; // 방학에도 쉬는 시각
+  final String note; // 시간표 화면에 덧붙일 안내
+
+  const Timetable({
+    required this.routeId,
+    required this.start,
+    required this.checked,
+    required this.times,
+    this.weekdayOnly = const {},
+    this.schoolOnly = const {},
+    this.note = '',
+  });
+
+  factory Timetable.fromJson(Map<String, dynamic> j) {
+    List<String> list(String key) => (j[key] as List? ?? const []).map(asString).toList();
+    return Timetable(
+      routeId: asString(j['routeid']),
+      start: asString(j['start']),
+      checked: asString(j['checked']),
+      times: list('times'),
+      weekdayOnly: list('weekday').toSet(),
+      schoolOnly: list('school').toSet(),
+      note: asString(j['note']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'routeid': routeId,
+        'start': start,
+        'checked': checked,
+        'times': times,
+        'weekday': weekdayOnly.toList(),
+        'school': schoolOnly.toList(),
+        'note': note,
+      };
+
+  /// 첫차·막차. 새벽 4시 전은 전날 밤에 이어서 다니는 버스로 본다.
+  ({String first, String last})? get span {
+    if (times.isEmpty) return null;
+    final night = times.where((t) => t.compareTo('04:00') < 0);
+    final day = times.where((t) => t.compareTo('04:00') >= 0);
+    return (first: (day.isEmpty ? night : day).first, last: (night.isEmpty ? day : night).last);
+  }
+
+  bool _runs(String time, DateTime day, Set<String> holidays) =>
+      !weekdayOnly.contains(time) || !isDayOff(day, holidays);
+
+  /// 평일 또는 쉬는 날(토·일·공휴일) 하루의 출발 시각
+  List<String> timesOn({required bool dayOff}) =>
+      dayOff ? times.where((t) => !weekdayOnly.contains(t)).toList() : times;
+
+  /// [now](한국 시각) 뒤에 처음 떠나는 버스. 오늘 더 없으면 다음에 다니는 날의 첫 버스.
+  Departure? next(DateTime now, Set<String> holidays) {
+    for (var d = 0; d <= 14; d++) {
+      final day = DateTime.utc(now.year, now.month, now.day + d);
+      for (final t in times) {
+        if (d == 0 && t.compareTo(_hm(now)) < 0 || !_runs(t, day, holidays)) continue;
+        return Departure(t, day, d, schoolOnly.contains(t));
+      }
+    }
+    return null;
+  }
+
+  /// 최근 1시간 안에 떠난 시각. 아직 도착 정보에 안 잡힌 버스가 있을 수 있다.
+  String? justLeft(DateTime now, Set<String> holidays) {
+    int min(String t) => int.parse(t.substring(0, 2)) * 60 + int.parse(t.substring(3));
+    final at = min(_hm(now));
+    return times.where((t) => min(t) < at && at - min(t) <= 60 && _runs(t, now, holidays)).lastOrNull;
+  }
+
+  static String _hm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+}
+
+/// 토·일·공휴일인지
+bool isDayOff(DateTime day, Set<String> holidays) =>
+    day.weekday > DateTime.friday || holidays.contains(day.toIso8601String().substring(0, 10));
+
+/// 기점에서 다음에 떠날 버스
+class Departure {
+  final String time; // HH:mm
+  final DateTime day;
+  final int daysLater; // 0: 오늘
+  final bool schoolOnly;
+  const Departure(this.time, this.day, this.daysLater, this.schoolOnly);
+
+  /// `19시 55분`, `내일 06시 30분`, `월요일 07시 30분`
+  String get label {
+    final when = switch (daysLater) {
+      0 => '',
+      1 => '내일 ',
+      < 7 => '${'월화수목금토일'[day.weekday - 1]}요일 ',
+      _ => '${day.month}월 ${day.day}일 ',
+    };
+    return '$when${time.substring(0, 2)}시 ${time.substring(3)}분';
+  }
 }
 
 /// 노선이 지나는 정류장 (순서 포함).

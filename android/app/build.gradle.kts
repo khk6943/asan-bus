@@ -6,12 +6,10 @@ plugins {
 
 android {
     namespace = "kr.asanbus.asan_bus"
-    // flutter_local_notifications(androidx.core 1.19)가 37 이상을 요구
-    compileSdk = maxOf(flutter.compileSdkVersion, 37)
+    compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -31,11 +29,24 @@ android {
         versionName = flutter.versionName
     }
 
+    // 서명 키 파일은 GitHub 비밀값 APP_SIGNING_KEY에만 있다. (.github/workflows/android.yml)
+    val appKeystore: String? = System.getenv("APP_KEYSTORE")
+    signingConfigs {
+        if (appKeystore != null) {
+            create("app") {
+                storeFile = file(appKeystore)
+                // 키 파일 자체가 비밀이고, 이 암호는 형식상 필요한 값이다
+                storePassword = "asan-bus"
+                keyAlias = "app"
+                keyPassword = "asan-bus"
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // 키가 없는 컴퓨터에서는 디버그 키로 서명한다
+            signingConfig = signingConfigs.getByName(if (appKeystore != null) "app" else "debug")
         }
     }
 }
@@ -48,9 +59,4 @@ kotlin {
 
 flutter {
     source = "../.."
-}
-
-dependencies {
-    // flutter_local_notifications 에 필요
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

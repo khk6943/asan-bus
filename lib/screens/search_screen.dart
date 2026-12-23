@@ -3,11 +3,10 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/tago_client.dart';
-import '../config.dart';
 import '../models/models.dart';
+import '../services/arrival_loader.dart';
 import '../services/recent_searches.dart';
 import '../services/search_index.dart';
-import '../services/stop_merger.dart';
 import '../widgets/common.dart';
 import 'route_screen.dart';
 import 'stop_screen.dart';
@@ -86,11 +85,12 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
 
   bool get _hasResults => _stops != null || _routes != null;
 
-  /// 글자를 칠 때마다: 폰에 저장된 목록에서 바로 찾는다 (없으면 잠시 뒤 서버에서)
+  /// 글자를 칠 때마다: 폰에 저장된 목록에서 바로 찾는다 (목록이 아직 없으면 받은 뒤에)
   void _onChanged(String text) {
     _debounce?.cancel();
     final q = text.trim();
     if (q.isEmpty) {
+      _searchId++; // 목록을 기다리던 검색이 있으면 취소
       setState(() {
         _stops = null;
         _routes = null;
@@ -104,10 +104,12 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
       setState(() {
         _loading = false;
         _error = null;
-        _routes = RegExp(r'\d').hasMatch(q) ? searchIndex.searchRoutes(q) : <BusRoute>[];
+        _routes = searchIndex.searchRoutes(q);
         _stops = searchIndex.searchStops(q);
       });
       _pickTab(q);
+      // 글자를 멈추면 맨 위 정류장을 미리 받아 둔다
+      _debounce = Timer(const Duration(milliseconds: 500), () => prefetchArrivals(widget.api, _stops?.take(2) ?? const []));
     } else {
       setState(() {});
       _debounce = Timer(const Duration(milliseconds: 600), () => _search(q, true));
@@ -144,50 +146,21 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
       _routes = null;
     });
 
-    List<BusRoute> routes = [];
-    List<MergedStop> stops = [];
-    Object? routeErr, stopErr;
-
-    await Future.wait([
-      // 버스 번호는 숫자(또는 숫자-글자)가 들어 있을 때만 찾는다
-      if (RegExp(r'\d').hasMatch(q))
-        Future.wait(City.all.map((c) => widget.api.searchRoutes(c.code, q)))
-            .then((r) => routes = _sortRoutes(r.expand((e) => e).toList(), q))
-            .catchError((Object e) {
-          routeErr = e;
-          return <BusRoute>[];
-        }),
-      Future.wait(City.all.map((c) => widget.api.searchStops(c.code, q)))
-          .then((r) => stops = StopMerger.merge(r.expand((e) => e).toList())
-            ..sort((a, b) => a.name.compareTo(b.name)))
-          .catchError((Object e) {
-        stopErr = e;
-        return <MergedStop>[];
-      }),
-    ]);
-
+    try {
+      await searchIndex.ensureReady(widget.api);
+    } catch (e) {
+      if (mounted && id == _searchId) {
+        setState(() {
+          _loading = false;
+          _error = e;
+        });
+      }
+      return;
+    }
     if (!mounted || id != _searchId) return;
+    _onChanged(q);
     if (!live) await _remember(q);
-    if (!mounted || id != _searchId) return;
-    setState(() {
-      _loading = false;
-      _routes = routes;
-      _stops = stops;
-      if (routes.isEmpty && stops.isEmpty) _error = routeErr ?? stopErr;
-    });
-    // 숫자만 입력하면 보통 버스 번호를 찾는 것이므로 결과가 있는 쪽 탭으로
-    _pickTab(q);
   }
-
-  static List<BusRoute> _sortRoutes(List<BusRoute> routes, String q) => routes
-    ..sort((a, b) {
-      // 입력과 정확히 같은 번호 → 짧은 번호 → 가나다순
-      final ae = a.routeNo == q ? 0 : 1, be = b.routeNo == q ? 0 : 1;
-      if (ae != be) return ae - be;
-      if (a.routeNo.length != b.routeNo.length) return a.routeNo.length - b.routeNo.length;
-      final c = a.routeNo.compareTo(b.routeNo);
-      return c != 0 ? c : a.cityCode.compareTo(b.cityCode);
-    });
 
   @override
   Widget build(BuildContext context) {
@@ -223,13 +196,18 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
             ),
           ),
         ),
-        bottom: _hasResults
-            ? TabBar(controller: _tabs, tabs: [
-                Tab(text: '전체 ${(_routes?.length ?? 0) + (_stops?.length ?? 0)}'),
-                Tab(text: '버스 ${_routes?.length ?? 0}'),
-                Tab(text: '정류장 ${_stops?.length ?? 0}'),
-              ])
-            : null,
+        // bottom이 생겼다 없어졌다 하면 AppBar가 입력창을 새로 만들어서 숫자 키보드가 한글로 돌아간다.
+        // 그래서 결과가 없을 때도 높이 0으로 항상 둔다.
+        bottom: PreferredSize(
+          preferredSize: Size.fromHeight(_hasResults ? kTextTabBarHeight : 0),
+          child: _hasResults
+              ? TabBar(controller: _tabs, tabs: [
+                  Tab(text: '전체 ${(_routes?.length ?? 0) + (_stops?.length ?? 0)}'),
+                  Tab(text: '버스 ${_routes?.length ?? 0}'),
+                  Tab(text: '정류장 ${_stops?.length ?? 0}'),
+                ])
+              : const SizedBox.shrink(),
+        ),
       ),
       body: _body(),
     );
@@ -275,11 +253,8 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
         ]),
       );
 
-  Widget _routeTile(BusRoute r) => GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTapDown: (_) => _remember(_controller.text.trim()),
-        child: routeTile(context, r, widget.api),
-      );
+  Widget _routeTile(BusRoute r) =>
+      routeTile(context, r, widget.api, onOpen: () => _remember(_controller.text.trim()));
 
   Widget _stopTile(MergedStop s) => ListTile(
         leading: const CircleAvatar(
@@ -356,7 +331,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
   }
 }
 
-Widget routeTile(BuildContext context, BusRoute r, TagoClient api) => ListTile(
+Widget routeTile(BuildContext context, BusRoute r, TagoClient api, {VoidCallback? onOpen}) => ListTile(
       leading: RouteNoBadge(r.routeNo, r.routeType),
       title: Text(r.startStop.isEmpty ? r.routeType : '${r.startStop} → ${r.endStop}',
           maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -365,9 +340,16 @@ Widget routeTile(BuildContext context, BusRoute r, TagoClient api) => ListTile(
         child: Row(children: [
           CityChip(cityName(r.cityCode)),
           const SizedBox(width: 6),
-          Text(r.routeType, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          Flexible(
+            child: Text(r.routeType,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          ),
         ]),
       ),
-      onTap: () => Navigator.push(
-          context, MaterialPageRoute(builder: (_) => RouteScreen(route: r, api: api))),
+      onTap: () {
+        onOpen?.call();
+        Navigator.push(context, MaterialPageRoute(builder: (_) => RouteScreen(route: r, api: api)));
+      },
     );

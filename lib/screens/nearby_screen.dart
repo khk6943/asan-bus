@@ -1,11 +1,13 @@
 import 'package:flutter_map/flutter_map.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/tago_client.dart';
 import '../config.dart';
 import '../models/models.dart';
+import '../services/arrival_loader.dart';
+import '../services/location.dart';
+import '../services/search_index.dart';
 import '../services/stop_merger.dart';
 import '../widgets/common.dart';
 import 'stop_screen.dart';
@@ -28,6 +30,7 @@ class _NearbyScreenState extends State<NearbyScreen> {
   List<MergedStop>? _stops;
   Object? _error;
   bool _loading = false;
+  bool _locating = false;
   bool _moved = false;
   String? _locationNote;
   MergedStop? _selected;
@@ -39,41 +42,26 @@ class _NearbyScreenState extends State<NearbyScreen> {
   }
 
   Future<void> _locateAndLoad() async {
-    final pos = await _currentPosition();
-    if (pos != null) {
-      _me = LatLng(pos.latitude, pos.longitude);
-      _center = _me!;
-      try {
-        if (widget.mapOnly) _map.move(_center, 16);
-      } catch (_) {
-        // 지도가 아직 안 그려졌으면 initialCenter로 처리된다
-      }
+    if (_locating) return;
+    setState(() => _locating = true);
+    final (position: pos, :problem) = await findMyLocation();
+    if (!mounted) return;
+    setState(() {
+      _locating = false;
+      _locationNote = problem == null
+          ? null
+          : _me == null
+              ? '$problem 아산시청 주변을 보여줘요'
+              : '$problem 조금 전 위치 주변을 보여줘요';
+      if (pos != null) _me = LatLng(pos.latitude, pos.longitude);
+      _center = _me ?? _center;
+    });
+    try {
+      if (widget.mapOnly && pos != null) _map.move(_center, 16);
+    } catch (_) {
+      // 지도가 아직 안 그려졌으면 initialCenter로 처리된다
     }
     await _load(_center);
-  }
-
-  Future<Position?> _currentPosition() async {
-    try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        setState(() => _locationNote = '위치(GPS)가 꺼져 있어 아산시청 주변을 보여줘요');
-        return null;
-      }
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
-        setState(() => _locationNote = '위치 권한이 없어 아산시청 주변을 보여줘요');
-        return null;
-      }
-      setState(() => _locationNote = null);
-      return await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 10),
-        ),
-      );
-    } catch (_) {
-      return await Geolocator.getLastKnownPosition();
-    }
   }
 
   Future<void> _load(LatLng at) async {
@@ -84,11 +72,12 @@ class _NearbyScreenState extends State<NearbyScreen> {
       _selected = null;
     });
     try {
-      final raw = await widget.api.nearbyStops(at.latitude, at.longitude);
-      final merged = StopMerger.merge(raw)
+      await searchIndex.ensureReady(widget.api);
+      final merged = StopMerger.merge(searchIndex.nearby(at.latitude, at.longitude))
         ..sort((a, b) => distanceMeters(at.latitude, at.longitude, a.lat, a.lng)
             .compareTo(distanceMeters(at.latitude, at.longitude, b.lat, b.lng)));
       if (mounted) setState(() => _stops = merged);
+      if (!widget.mapOnly) prefetchArrivals(widget.api, merged.take(3));
     } catch (e) {
       if (mounted) setState(() => _error = e);
     } finally {
@@ -116,7 +105,7 @@ class _NearbyScreenState extends State<NearbyScreen> {
                   style: const TextStyle(fontSize: 13)),
             ),
             TextButton.icon(
-              onPressed: _loading ? null : _locateAndLoad,
+              onPressed: _loading || _locating ? null : _locateAndLoad,
               icon: const Icon(Icons.refresh, size: 18),
               label: const Text('새로고침'),
             ),
@@ -192,7 +181,7 @@ class _NearbyScreenState extends State<NearbyScreen> {
                 ),
               ),
             ),
-          if (_loading)
+          if (_loading || _locating)
             const Positioned(top: 0, left: 0, right: 0, child: LinearProgressIndicator(minHeight: 2)),
           if (_locationNote != null)
             Positioned(
@@ -242,7 +231,7 @@ class _NearbyScreenState extends State<NearbyScreen> {
   }
 
   Widget _list(List<MergedStop> stops) {
-    if (_loading && _stops == null) return const Center(child: CircularProgressIndicator());
+    if ((_loading || _locating) && _stops == null) return const Center(child: CircularProgressIndicator());
     if (_error != null) return ErrorView(_error!, onRetry: () => _load(_center));
     if (_stops == null) return const SizedBox();
     if (stops.isEmpty) return const EmptyView('주변에 아산·천안 정류장이 없어요');

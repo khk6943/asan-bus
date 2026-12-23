@@ -11,7 +11,7 @@ import 'stop_merger.dart';
 
 /// 아산·천안의 모든 정류장·노선 목록을 폰에 저장해 두고, 글자를 칠 때마다 바로 찾는다.
 ///
-/// 목록은 처음 실행할 때 한 번 받고(약 10초, 뒤에서), 7일마다 새로 받는다.
+/// 목록은 처음 실행할 때 한 번 받고(뒤에서), 7일마다 새로 받는다.
 class SearchIndex extends ChangeNotifier {
   static const _fileName = 'search_index_v1.json';
   static const maxAge = Duration(days: 7);
@@ -43,8 +43,18 @@ class SearchIndex extends ChangeNotifier {
     if (stale) await refresh(api);
   }
 
-  Future<void> refresh(TagoClient api) async {
-    if (loading || !ApiKeyStore.hasKey) return;
+  Future<void>? _refreshing;
+
+  /// 목록이 아직 없으면 받을 때까지 기다린다. 못 받으면 예외.
+  Future<void> ensureReady(TagoClient api) async {
+    if (!ready) await refresh(api);
+    if (!ready) throw TagoException('정류장 목록을 받지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.');
+  }
+
+  Future<void> refresh(TagoClient api) =>
+      _refreshing ??= _refresh(api).whenComplete(() => _refreshing = null);
+
+  Future<void> _refresh(TagoClient api) async {
     loading = true;
     notifyListeners();
     try {
@@ -71,7 +81,7 @@ class SearchIndex extends ChangeNotifier {
       final f = await _file();
       await f.writeAsString(_encode());
     } catch (_) {
-      // 실패하면 예전 목록(또는 서버 검색)을 쓴다
+      // 실패하면 예전 목록을 쓴다
     } finally {
       loading = false;
       notifyListeners();
@@ -127,6 +137,24 @@ class SearchIndex extends ChangeNotifier {
   void setForTest(List<StopRef> stops, List<BusRoute> routes) => _set(stops, routes, DateTime.now());
 
   static String normalize(String s) => s.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+
+  BusRoute? route(String cityCode, String routeId) {
+    for (final r in _routes) {
+      if (r.routeId == routeId && r.cityCode == cityCode) return r;
+    }
+    return null;
+  }
+
+  /// 좌표에서 [radius]m 안의 정류장, 가까운 순
+  List<StopRef> nearby(double lat, double lng, {double radius = 500}) {
+    final hits = [
+      for (final s in _stops)
+        if (s.hasCoords && (s.lat - lat).abs() < 0.02 && (s.lng - lng).abs() < 0.02)
+          (distanceMeters(lat, lng, s.lat, s.lng), s)
+    ]..removeWhere((h) => h.$1 > radius);
+    hits.sort((a, b) => a.$1.compareTo(b.$1));
+    return hits.map((h) => h.$2).toList();
+  }
 
   /// 이름 일부(공백 무시) 또는 정류장 번호 앞자리로 찾는다.
   List<MergedStop> searchStops(String query, {int limit = 80}) {

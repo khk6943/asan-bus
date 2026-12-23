@@ -1,0 +1,13 @@
+{
+  "name": "asan-bus",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // 공공데이터 서버가 한국에 있어서 서울 가까이에서 실행한다
+  "placement": { "region": "aws:ap-northeast-2" },
+  "durable_objects": {
+    "bindings": [{ "name": "BUS", "class_name": "BusHub" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BusHub"] }]
+  // 비밀값(코드에 쓰지 않음): TAGO_API_KEY, DIAG_TOKEN
+}

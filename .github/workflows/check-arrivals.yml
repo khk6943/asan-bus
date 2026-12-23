@@ -1,0 +1,16 @@
+name: 도착 정보 확인
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["server/check-*.mjs", ".github/workflows/check-arrivals.yml"]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node server/check-failures.mjs
+        env:
+          SERVER: https://asan-bus.bus-28875285.workers.dev
