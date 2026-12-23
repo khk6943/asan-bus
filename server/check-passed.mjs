@@ -1,7 +1,7 @@
 // 지나간 버스가 도착 정보에 얼마나 남아 있는지 잰다. 달리는 버스마다 두 정류장 앞을 정해 도착 정보와 버스 위치를 함께 지켜본다.
 // 사용: SERVER=https://... node check-passed.mjs
 const city = process.env.CITY ?? '34010';
-const minutes = Number(process.env.MINUTES ?? 7);
+const minutes = Number(process.env.MINUTES ?? 5);
 const get = async (path) => {
   const r = await fetch(`${process.env.SERVER}/v1/${path}`, { signal: AbortSignal.timeout(50000) });
   const j = await r.json();
@@ -31,6 +31,7 @@ for (const r of order) {
 }
 console.log(clock(), '지켜보는 버스', targets.length);
 
+let polls = 0, wrong = 0; // 실제 가장 가까운 버스보다 더 가깝다고 한 답
 const end = Date.now() + minutes * 60_000;
 await Promise.all(targets.map(async ({ r, bus, target }) => {
   const lines = [`\n== ${r.routeno} (${r.routeid}) ${bus.vehicleno} → ${target.nodenm} ${target.nodeid} 순번 ${target.nodeord}`];
@@ -45,6 +46,10 @@ await Promise.all(targets.map(async ({ r, bus, target }) => {
       const shown = arr.items.filter((a) => a.routeid === r.routeid).map((a) => `${a.arrtime}초/${a.arrprevstationcnt}전`).join(', ');
       lines.push(`${clock()} 도착(${arr.age}초 전) [${shown}]  위치(${loc.age}초 전) ${loc.items.map((b) => (b === mine ? '*' : '') + b.nodeord).join(',')}` +
         (passedAt ? `  지난 지 ${Math.round((Date.now() - passedAt) / 1000)}초` : ''));
+      const told = Math.min(...arr.items.filter((a) => a.routeid === r.routeid).map((a) => a.arrprevstationcnt));
+      const real = Math.min(...loc.items.map((b) => target.nodeord - b.nodeord).filter((n) => n > 0));
+      polls++;
+      if (told < real) { wrong++; lines.push(`틀림: ${told}정류장 전이라고 함, 실제 ${real}`); }
       // 고칠 방법을 실제 답으로 시험해 볼 수 있게 원본도 남긴다
       lines.push('RAW ' + JSON.stringify({ t: clock(), route: r.routeid, stop: target.nodeord, vehicle: bus.vehicleno, arrivals: arr.items.filter((a) => a.routeid === r.routeid), buses: loc.items.map((b) => [b.vehicleno, b.nodeord]) }));
     } catch (e) { lines.push(`${clock()} ${e.message}`); }
@@ -52,3 +57,4 @@ await Promise.all(targets.map(async ({ r, bus, target }) => {
   }
   console.log(lines.join('\n'));
 }));
+console.log(`\n지나간 버스가 남은 답: ${wrong}/${polls}`);
