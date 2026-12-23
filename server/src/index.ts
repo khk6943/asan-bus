@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { SharedCache } from './cache.ts';
 import { CITIES, KINDS, pick } from './kinds.ts';
+import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems } from './tago.ts';
 import { HOLIDAYS, TIMETABLES } from './timetables.ts';
 
@@ -133,6 +134,7 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     if (req.method !== 'GET') return reply(failure(405, 'GET만 가능'));
+    if (url.pathname === '/privacy') return privacyPage();
     const hub = env.BUS.get(env.BUS.idFromName('main'), { locationHint: 'apac' });
 
     const city = url.searchParams.get('city') ?? '';

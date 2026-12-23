@@ -25,6 +25,12 @@ test('평일만, 방학에도 쉬는 시각 표시', () => {
   assert.equal(asan('288001033').weekday, undefined);
 });
 
+test('천안 학생 노선은 평일에만 다니고 방학에 쉰다', () => {
+  const t = TIMETABLES['34010'].find((x) => x.routeid === 'CAB285000050')!;
+  assert.deepEqual(t.weekday, ['07:25', '07:30', '07:35']);
+  assert.deepEqual(t.school, t.weekday);
+});
+
 test('두 도시 시간표에 같은 노선이 겹치지 않는다', () => {
   const ids = Object.values(TIMETABLES).flat().map((t) => t.routeid.slice(3));
   assert.equal(new Set(ids).size, ids.length);
