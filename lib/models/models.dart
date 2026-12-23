@@ -64,6 +64,10 @@ class MergedStop {
   /// 즐겨찾기 등에서 쓰는 고유 키
   String get key => members.map((m) => '${m.cityCode}:${m.nodeId}').join('|');
 
+  /// 같은 곳인지. 어디서 열었는지에 따라 묶인 순서나 개수가 달라도 정류장 하나만 같으면 같은 곳이다.
+  bool isSamePlace(MergedStop other) =>
+      members.any((a) => other.members.any((b) => a.cityCode == b.cityCode && a.nodeId == b.nodeId));
+
   String get cityLabel => members.map((m) => City.nameOf(m.cityCode)).toSet().join('·');
 
   String get nodeNoLabel =>

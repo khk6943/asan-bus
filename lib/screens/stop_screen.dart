@@ -11,6 +11,7 @@ import '../services/favorites.dart';
 import '../services/search_index.dart';
 import '../services/stop_merger.dart';
 import '../services/timetables.dart';
+import '../services/visibility.dart';
 import '../widgets/common.dart';
 import '../widgets/refresh_strip.dart';
 import 'route_screen.dart';
@@ -30,9 +31,12 @@ class _StopScreenState extends State<StopScreen> {
   /// 지금 알고 있는 도착 정보. 매초 다시 계산해서 남은 시간이 줄어들고, 너무 오래되면 사라진다.
   List<RouteArrivals>? _arrivals;
   Duration? _age;
+  Set<String> _knownCities = const {}; // 도착 정보를 아는 도시
+  final Set<String> _failedCities = {};
   Object? _error;
   bool _loading = false;
   Timer? _timer;
+  late final AppLifecycleListener _lifecycle;
   static const _period = 30;
   int _elapsed = 0;
   bool _showMap = false;
@@ -44,18 +48,23 @@ class _StopScreenState extends State<StopScreen> {
     timetables.addListener(_onFav);
     timetables.refreshIfOld(widget.api);
     _init();
+    // 앱을 다시 열면 기다리지 않고 바로 새로 받는다
+    _lifecycle = AppLifecycleListener(onResume: () {
+      if (isBeingViewed(context)) _refresh();
+    });
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       setState(() {
         _readKnown();
         if (!_loading) _elapsed++;
       });
-      if (!_loading && _elapsed >= _period) _refresh();
+      if (!_loading && _elapsed >= _period && isBeingViewed(context)) _refresh();
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _lifecycle.dispose();
     favorites.removeListener(_onFav);
     timetables.removeListener(_onFav);
     super.dispose();
@@ -84,6 +93,7 @@ class _StopScreenState extends State<StopScreen> {
     final known = knownArrivals(_stop);
     _arrivals = known?.list;
     _age = known?.age;
+    _knownCities = known?.cities ?? const {};
   }
 
   Future<void> _init() async {
@@ -97,7 +107,9 @@ class _StopScreenState extends State<StopScreen> {
   void _applyCounterpartFromCache() {
     if (_stop.members.length != 1 || !CounterpartCache.has(_stop.primary)) return;
     final other = CounterpartCache.get(_stop.primary);
-    if (other != null) _stop = MergedStop([..._stop.members, other]);
+    if (other == null) return;
+    _stop = MergedStop([..._stop.members, other]);
+    unawaited(favorites.upgradeStop(_stop));
   }
 
   Future<void> _findCounterpart() async {
@@ -110,13 +122,9 @@ class _StopScreenState extends State<StopScreen> {
       final other = merged.members.length > 1 ? merged.members.last : null;
       CounterpartCache.put(_stop.primary, other);
       if (!mounted || other == null) return;
-      final wasFav = favorites.hasStop(_stop);
       setState(() => _stop = merged);
       // 예전 즐겨찾기를 통합 정류장으로 바꿔 둔다
-      if (wasFav) {
-        await favorites.toggleStop(widget.stop);
-        await favorites.toggleStop(merged);
-      }
+      await favorites.upgradeStop(merged);
       await _fetchMember(other);
     } catch (_) {
       // 못 찾아도 원래 정류장 정보는 보여준다
@@ -132,11 +140,17 @@ class _StopScreenState extends State<StopScreen> {
         setState(() {
           _readKnown();
           _error = null;
+          _failedCities.remove(m.cityCode);
         });
       });
       return true;
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (mounted) {
+        setState(() {
+          _error = e;
+          _failedCities.add(m.cityCode);
+        });
+      }
       return false;
     }
   }
@@ -303,24 +317,20 @@ class _StopScreenState extends State<StopScreen> {
     final route = _routes['${a.cityCode}:${a.routeId}'];
     return ListTile(
       leading: RouteNoBadge(a.routeNo, a.routeType),
-      title: Row(children: [
+      // 글자를 크게 쓰는 폰에서는 잘리지 않고 다음 줄로 넘어간다
+      title: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Text(formatArrival(a.arrTimeSec, a.stopsAway),
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Color(0xFFD32F2F))),
-        const SizedBox(width: 8),
         Text('${a.stopsAway}정류장 전', style: const TextStyle(fontSize: 13)),
-        if (a.lowFloor) ...[const SizedBox(width: 6), const LowFloorChip()],
+        if (a.lowFloor) const LowFloorChip(),
       ]),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (route != null) _direction(route),
-        Row(children: [
+        Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
           CityChip(cityName(a.cityCode)),
-          const SizedBox(width: 6),
           Text(a.routeType),
-          if (next != null) ...[
-            const Text('  ·  다음 '),
-            Text(formatArrival(next.arrTimeSec, next.stopsAway)),
-            if (next.lowFloor) const Text(' (저상)'),
-          ],
+          if (next != null)
+            Text('·  다음 ${formatArrival(next.arrTimeSec, next.stopsAway)}${next.lowFloor ? ' (저상)' : ''}'),
         ]),
       ]),
       onTap: () => _openRoute(route ??
@@ -336,13 +346,15 @@ class _StopScreenState extends State<StopScreen> {
     final first = table?.span?.first ?? times.firstBus;
     final last = table?.span?.last ?? times.lastBus;
     final now = koreaNow();
-    final next = _arrivals != null ? table?.next(now, timetables.holidays) : null;
+    // 두 도시 가운데 한쪽만 받았으면, 못 받은 도시의 노선은 "오는 버스 없음"이라고 하지 않는다
+    final known = _knownCities.contains(r.cityCode);
+    final next = known ? table?.next(now, timetables.holidays) : null;
     final left = table?.justLeft(now, timetables.holidays);
     final status = next != null
         ? '${next.label} 출발 대기'
-        : _arrivals != null
+        : known
             ? '지금 오는 버스 없음'
-            : _error != null
+            : _failedCities.contains(r.cityCode)
                 ? '도착 정보를 받지 못했어요'
                 : '도착 정보 확인 중…';
     return ListTile(

@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/tago_client.dart';
+import '../config.dart';
 import '../models/models.dart';
 import '../services/arrival_loader.dart';
 import '../services/favorites.dart';
+import '../services/visibility.dart';
 import '../widgets/common.dart';
 import 'search_screen.dart';
 import 'stop_screen.dart';
@@ -13,16 +15,21 @@ import 'stop_screen.dart';
 /// 첫 화면: 즐겨찾기 정류장의 도착 정보를 바로 보여준다.
 class FavoritesScreen extends StatefulWidget {
   final TagoClient api;
-  const FavoritesScreen({required this.api, super.key});
+
+  /// 즐겨찾기 탭이 열려 있는지
+  final bool active;
+  const FavoritesScreen({required this.api, this.active = true, super.key});
 
   @override
   State<FavoritesScreen> createState() => _FavoritesScreenState();
 }
 
 class _FavoritesScreenState extends State<FavoritesScreen> {
-  final Map<String, Object> _errors = {};
-  Timer? _timer;
+  static const _period = 30;
+  final Set<StopRef> _failed = {};
   Timer? _ticker;
+  late final AppLifecycleListener _lifecycle;
+  int _elapsed = 0;
   DateTime? _updatedAt;
 
   @override
@@ -30,36 +37,50 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     super.initState();
     favorites.addListener(_onFavChanged);
     _refresh();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
-    // 남은 시간과 "몇 초 전 정보"를 줄이고 늘린다
-    _ticker = Timer.periodic(const Duration(seconds: 5), (_) => setState(() {}));
+    // 앱을 다시 열면 기다리지 않고 바로 새로 받는다
+    _lifecycle = AppLifecycleListener(onResume: () {
+      if (_viewed) _refresh();
+    });
+    _ticker = Timer.periodic(const Duration(seconds: 5), (_) {
+      setState(() => _elapsed += 5); // 남은 시간과 "몇 초 전 정보"도 바뀐다
+      if (_elapsed >= _period && _viewed) _refresh();
+    });
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _ticker?.cancel();
+    _lifecycle.dispose();
     favorites.removeListener(_onFavChanged);
     super.dispose();
   }
 
+  bool get _viewed => widget.active && isBeingViewed(context);
+
   void _onFavChanged() {
     setState(() {});
-    _refresh();
+    // 새로 넣은 정류장만 받는다
+    _fetch(favorites.stops.expand((s) => s.members).where((m) => ArrivalCache.get(m) == null));
   }
 
-  Future<void> _refresh() async {
-    final stops = List.of(favorites.stops);
-    await Future.wait(stops.expand((s) => s.members.map((m) async {
-          try {
-            await refreshStopArrivals(widget.api, m, onUpdate: () {
-              if (mounted) setState(() => _errors.remove(s.key));
-            });
-          } catch (e) {
-            if (mounted) setState(() => _errors[s.key] = e);
-          }
-        })));
-    if (mounted) setState(() => _updatedAt = DateTime.now());
+  Future<void> _refresh() {
+    _elapsed = 0;
+    return _fetch(favorites.stops.expand((s) => s.members));
+  }
+
+  Future<void> _fetch(Iterable<StopRef> members) async {
+    var any = false;
+    await Future.wait(members.toList().map((m) async {
+      try {
+        await refreshStopArrivals(widget.api, m, onUpdate: () {
+          if (mounted) setState(() => _failed.remove(m));
+        });
+        any = true;
+      } catch (_) {
+        if (mounted) setState(() => _failed.add(m));
+      }
+    }));
+    if (mounted && any) setState(() => _updatedAt = DateTime.now());
   }
 
   @override
@@ -115,9 +136,11 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   Widget _stopCard(MergedStop s) {
     final known = knownArrivals(s);
     final list = known?.list;
-    final err = _errors[s.key];
+    // 아직 정보가 없는 도시. 한쪽만 받았을 때 "오는 버스가 없다"고 하지 않는다
+    final missing = s.members.where((m) => !(known?.cities.contains(m.cityCode) ?? false)).toList();
+    final failed = missing.where(_failed.contains).toList();
     Widget body;
-    if (list == null && err == null) {
+    if ((list == null || list.isEmpty) && missing.length > failed.length) {
       body = const Padding(
         padding: EdgeInsets.all(12),
         child: LinearProgressIndicator(minHeight: 2),
@@ -125,7 +148,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     } else if (list == null || list.isEmpty) {
       body = Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Text(list == null ? '도착 정보를 불러오지 못했어요' : '지금 오는 버스가 없어요',
+        child: Text(failed.isNotEmpty ? '도착 정보를 불러오지 못했어요' : '지금 오는 버스가 없어요',
             style: const TextStyle(color: Colors.grey, fontSize: 13)),
       );
     } else {
@@ -136,21 +159,42 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 3),
               child: Row(children: [
-                SizedBox(width: 72, child: Align(alignment: Alignment.centerLeft, child: _smallBadge(r.first))),
-                Text(formatArrival(r.first.arrTimeSec, r.first.stopsAway),
-                    style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFE53935))),
-                Text('  ${r.first.stopsAway}정류장 전', style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                if (r.first.lowFloor) ...[const SizedBox(width: 6), const LowFloorChip()],
-                const Spacer(),
-                if (r.second != null)
-                  Text('다음 ${formatArrival(r.second!.arrTimeSec, r.second!.stopsAway)}',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                SizedBox(
+                  width: 72,
+                  child: FittedBox(
+                      fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: _smallBadge(r.first)),
+                ),
+                // 글자를 크게 쓰는 폰에서는 잘리지 않고 다음 줄로 넘어간다
+                Expanded(
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    children: [
+                      Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        Text(formatArrival(r.first.arrTimeSec, r.first.stopsAway),
+                            style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFE53935))),
+                        Text('${r.first.stopsAway}정류장 전', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                        if (r.first.lowFloor) const LowFloorChip(),
+                      ]),
+                      if (r.second != null)
+                        Text('다음 ${formatArrival(r.second!.arrTimeSec, r.second!.stopsAway)}',
+                            style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                    ],
+                  ),
+                ),
               ]),
             ),
           if (list.length > 4)
             Align(
               alignment: Alignment.centerRight,
               child: Text('외 ${list.length - 4}개 노선', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+            ),
+          for (final m in failed)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text('${City.nameOf(m.cityCode)} 버스 정보는 불러오지 못했어요',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
             ),
         ]),
       );

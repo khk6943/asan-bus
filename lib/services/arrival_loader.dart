@@ -27,13 +27,15 @@ class ArrivalCache {
 }
 
 /// 통합 정류장에 대해 지금 알고 있는 도착 정보. 아는 게 없으면 null.
-/// [age]는 도시별 정보 가운데 가장 오래된 것의 나이.
-({List<RouteArrivals> list, Duration age})? knownArrivals(MergedStop stop) {
-  final known = [for (final m in stop.members) ?ArrivalCache.get(m)];
-  if (known.isEmpty) return null;
+/// [age]는 도시별 정보 가운데 가장 오래된 것의 나이, [cities]는 정보가 있는 도시.
+({List<RouteArrivals> list, Duration age, Set<String> cities})? knownArrivals(MergedStop stop) {
+  final byCity = {for (final m in stop.members) m.cityCode: ?ArrivalCache.get(m)};
+  if (byCity.isEmpty) return null;
+  final known = byCity.values;
   return (
     list: groupArrivals(known.expand((s) => s.arrivals)),
     age: known.map((s) => s.age).reduce((a, b) => a > b ? a : b),
+    cities: byCity.keys.toSet(),
   );
 }
 
@@ -77,31 +79,42 @@ List<BusRoute> waitingRoutes(Iterable<BusRoute> routes, List<RouteArrivals> arri
     });
 }
 
-/// 도착 정보를 받아 [ArrivalCache]에 넣는다.
+/// 도착 정보를 받아 [ArrivalCache]에 넣는다. 같은 정류장을 이미 받는 중이면 그것을 함께 기다린다.
 /// [onUpdate]: 서버에 있던 조금 지난 정보와 새 정보가 들어올 때마다 부른다.
 Future<void> refreshStopArrivals(TagoClient api, StopRef s, {void Function()? onUpdate}) async {
+  final key = '${s.cityCode}:${s.nodeId}';
+  final running = _inFlight[key];
+  if (running != null) {
+    await running;
+    onUpdate?.call();
+    return;
+  }
   void keep(ArrivalSnapshot snapshot) {
     final old = ArrivalCache.get(s);
     if (old == null || snapshot.at.isAfter(old.at)) ArrivalCache.put(s, snapshot);
     onUpdate?.call();
   }
 
-  keep(await api.arrivals(s.cityCode, s.nodeId, onStale: keep));
+  final load = api.arrivals(s.cityCode, s.nodeId, onStale: keep).then(keep);
+  _inFlight[key] = load;
+  try {
+    await load;
+  } finally {
+    _inFlight.remove(key);
+  }
 }
+
+final _inFlight = <String, Future<void>>{};
 
 /// 곧 열 것 같은 정류장(검색 결과 맨 위, 가장 가까운 곳)을 미리 받아 둔다.
 /// 누르면 [ArrivalCache]에서 바로 보인다.
 void prefetchArrivals(TagoClient api, Iterable<MergedStop> stops) {
   for (final m in stops.expand((s) => s.members)) {
-    if (ArrivalCache.get(m) != null || !_prefetching.add(m.nodeId)) continue;
+    if (ArrivalCache.get(m) != null) continue;
     StopRoutesCache.load(api, m).ignore();
-    refreshStopArrivals(api, m)
-        .catchError((_) {}) // 실패하면 열 때 다시 받는다
-        .whenComplete(() => _prefetching.remove(m.nodeId));
+    refreshStopArrivals(api, m).ignore(); // 실패하면 열 때 다시 받는다
   }
 }
-
-final _prefetching = <String>{};
 
 List<RouteArrivals> groupArrivals(Iterable<Arrival> arrivals) {
   final byRoute = <String, List<Arrival>>{};

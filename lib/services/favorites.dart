@@ -15,26 +15,44 @@ class Favorites extends ChangeNotifier {
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
-    stops
-      ..clear()
-      ..addAll((prefs.getStringList(_stopsKey) ?? [])
-          .map((s) => MergedStop.fromJson(jsonDecode(s) as Map<String, dynamic>)));
+    stops.clear();
+    for (final s in _read(prefs, _stopsKey, MergedStop.fromJson)) {
+      if (!hasStop(s)) stops.add(s);
+    }
     routes
       ..clear()
-      ..addAll((prefs.getStringList(_routesKey) ?? [])
-          .map((s) => BusRoute.fromJson(jsonDecode(s) as Map<String, dynamic>)));
+      ..addAll(_read(prefs, _routesKey, BusRoute.fromJson));
     notifyListeners();
   }
 
-  bool hasStop(MergedStop s) => stops.any((f) => f.key == s.key);
+  /// 읽지 못하는 항목은 건너뛴다. 하나가 깨져도 앱은 켜져야 한다.
+  static List<T> _read<T>(SharedPreferences prefs, String key, T Function(Map<String, dynamic>) parse) {
+    final out = <T>[];
+    for (final s in prefs.getStringList(key) ?? const <String>[]) {
+      try {
+        out.add(parse(jsonDecode(s) as Map<String, dynamic>));
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  bool hasStop(MergedStop s) => stops.any(s.isSamePlace);
   bool hasRoute(BusRoute r) => routes.any((f) => f.key == r.key);
 
   Future<void> toggleStop(MergedStop s) async {
     if (hasStop(s)) {
-      stops.removeWhere((f) => f.key == s.key);
+      stops.removeWhere(s.isSamePlace);
     } else {
       stops.add(s);
     }
+    await _save();
+  }
+
+  /// 즐겨찾기에 있던 정류장에서 다른 도시의 같은 정류장을 찾으면, 자리를 지킨 채 묶은 것으로 바꾼다.
+  Future<void> upgradeStop(MergedStop merged) async {
+    final i = stops.indexWhere(merged.isSamePlace);
+    if (i < 0 || stops[i].members.length >= merged.members.length) return;
+    stops[i] = merged;
     await _save();
   }
 
