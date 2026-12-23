@@ -223,8 +223,11 @@ class _StopScreenState extends State<StopScreen> {
     );
   }
 
-  int _soonCount() =>
-      (_arrivals ?? const <RouteArrivals>[]).where((r) => r.first.arrTimeSec < 180).length;
+  /// 목록에 "곧 도착"으로 보이는 버스 수
+  int _soonCount() => (_arrivals ?? const <RouteArrivals>[])
+      .expand((r) => r.all)
+      .where((a) => isSoon(a.arrTimeSec, a.stopsAway))
+      .length;
 
   Widget _header() {
     return Container(
@@ -346,14 +349,19 @@ class _StopScreenState extends State<StopScreen> {
     final last = table?.span?.last ?? times.lastBus;
     final now = koreaNow();
     // 두 도시 가운데 한쪽만 받았으면, 못 받은 도시의 노선은 "오는 버스 없음"이라고 하지 않는다
-    final known = _knownCities.contains(r.cityCode);
+    // 두 도시를 다니는 노선은 양쪽을 다 알아야 한다
+    final cities = {
+      for (final o in _routes.values)
+        if (sharedRouteId(o.routeId) == sharedRouteId(r.routeId)) o.cityCode
+    };
+    final known = _knownCities.containsAll(cities);
     final next = known ? table?.next(now, timetables.holidays) : null;
     final left = table?.justLeft(now, timetables.holidays);
     final status = next != null
         ? '${next.label} 출발 대기'
         : known
             ? '지금 오는 버스 없음'
-            : _failedCities.contains(r.cityCode)
+            : cities.any((c) => _failedCities.contains(c) && !_knownCities.contains(c))
                 ? '도착 정보를 받지 못했어요'
                 : '도착 정보 확인 중…';
     return ListTile(
@@ -382,7 +390,8 @@ class _StopScreenState extends State<StopScreen> {
             [
               if (left != null) '앞차 $left 출발',
               if (next.schoolOnly) '방학에는 쉬어요',
-              '${formatChecked(table!.checked)} 기준 시간표',
+              if (table!.note.isNotEmpty && isDayOff(next.day, timetables.holidays)) '쉬는 날은 다를 수 있어요',
+              '${formatChecked(table.checked)} 기준 시간표',
             ].join(' · '),
             style: const TextStyle(fontSize: 12, color: Colors.grey),
           ),

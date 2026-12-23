@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { SharedCache, type Result } from './cache.ts';
 import { CITIES, KINDS, pick, type Kind } from './kinds.ts';
-import { dropPassed, nearRoutes } from './passed.ts';
+import { dropPassed, markSince, nearRoutes, withoutSince } from './passed.ts';
 import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
 import { HOLIDAYS, TIMETABLES } from './timetables.ts';
@@ -70,7 +70,8 @@ export class BusHub extends DurableObject<Env> {
     const params: Record<string, string> = { cityCode: city, numOfRows: String(kind.rows), pageNo: '1' };
     if (kind.id) params[kind.id[1]] = id;
     const isList = !kind.id;
-    return this.cache.get(`${name}:${city}:${id}`, age, wait, async (urgent) => {
+    const key = `${name}:${city}:${id}`;
+    return this.cache.get(key, age, wait, async (urgent) => {
       const items = await fetchItems(buildUrl(kind.path, params, apiKey), {
         fetch: (url, init) => fetch(url, init),
         spend: (extra) => this.spend(kind.api, extra ? RETRY_BUDGET : DAILY_BUDGET),
@@ -79,7 +80,10 @@ export class BusHub extends DurableObject<Env> {
         ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : urgent ? { hedgeMs: [400, 1200, 2500], maxAttempts: 14 } : { hedgeMs: [4000] }),
       });
       if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
-      return JSON.stringify(pick(items, kind.fields));
+      const picked = pick(items, kind.fields);
+      if (name !== 'arrivals') return JSON.stringify(picked);
+      const before = this.cache.last(key);
+      return JSON.stringify(markSince(picked, before && { at: before.at, items: JSON.parse(before.json) }, Date.now()));
     });
   }
 
@@ -89,16 +93,16 @@ export class BusHub extends DurableObject<Env> {
    */
   private async withoutPassed(r: Result, city: string, node: string, wait: boolean, apiKey: string): Promise<Result> {
     let items: Item[] = JSON.parse(r.json);
+    const at = Date.now() - r.age * 1000;
     const routes = nearRoutes(items);
-    if (routes.length === 0) return r;
     let unverified = false;
     const canAsk = this.used('location') < VERIFY_BUDGET && this.used('route') < VERIFY_BUDGET;
+    const saved = (route: string, busAge: number) => {
+      const buses = this.cache.peek(`buses:${city}:${route}`, busAge);
+      const stops = this.cache.peek(`route-stops:${city}:${route}`, KINDS['route-stops'].stale);
+      return buses && stops ? { route, buses, stops } : null;
+    };
     const known = await Promise.all(routes.map(async (route) => {
-      const saved = (busAge: number) => {
-        const buses = this.cache.peek(`buses:${city}:${route}`, busAge);
-        const stops = this.cache.peek(`route-stops:${city}:${route}`, KINDS['route-stops'].stale);
-        return buses && stops ? { route, buses, stops } : null;
-      };
       if (wait && canAsk) {
         const load = Promise.all([
           this.load('buses', city, route, true, apiKey, VERIFY_LOCATION),
@@ -107,16 +111,22 @@ export class BusHub extends DurableObject<Env> {
         const late = new Promise<null>((done) => setTimeout(() => done(null), VERIFY_WAIT_MS));
         const got = await Promise.race([load, late]).catch(() => null);
         if (got) return got;
-      } else if (canAsk && !saved(VERIFY_LOCATION.stale)) unverified = true;
+      } else if (canAsk && !saved(route, VERIFY_LOCATION.stale)) unverified = true;
       // 지나간 버스는 되돌아오지 않으므로 조금 오래된 위치라도 쓴다
-      return saved(KINDS.arrivals.stale);
+      return saved(route, KINDS.arrivals.stale);
     }));
+    // 나머지 노선은 묻지 않고, 마침 받아 둔 위치가 있으면 쓴다
+    const others = [...new Set(items.map((a) => String(a.routeid)))].filter((route) => !routes.includes(route));
+    known.push(...others.map((route) => saved(route, KINDS.arrivals.stale)));
+    const done: Item[] = [];
     for (const k of known) {
       if (!k) continue;
       const mine = items.filter((a) => a.routeid === k.route);
-      const right = dropPassed(mine, JSON.parse(k.buses), JSON.parse(k.stops), node);
-      items = [...items.filter((a) => a.routeid !== k.route), ...right];
+      const right = dropPassed(mine, JSON.parse(k.buses), JSON.parse(k.stops), node, at);
+      items = items.filter((a) => a.routeid !== k.route);
+      done.push(...right);
     }
+    items = [...items.map((a) => withoutSince(a, at)), ...done];
     // 앱은 더 나중에 받은 답만 쓴다. 곧 올 맞춘 답이 반올림 때문에 밀리지 않게 3초 앞선 것으로 답한다.
     return { age: r.age + (unverified ? 3 : 0), stale: r.stale || unverified, json: JSON.stringify(items) };
   }

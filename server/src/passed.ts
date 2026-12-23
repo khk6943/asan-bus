@@ -10,26 +10,55 @@ import type { Item } from './tago.ts';
 const NEAR_SEC = 420;
 /** 한 번에 위치를 물어볼 노선 수 (가까운 순) */
 const MAX_ROUTES = 6;
+/** 위치가 도착 정보보다 늦을 수 있어서, 이만큼 더 멀리 보이는 버스도 온다던 그 버스로 본다 */
+const LAG_STOPS = 2;
 /** 도착 정보가 멈춰 있는 동안 버스가 이 정류장을 지나 더 갈 수 있는 정류장 수 */
 const PASSED_STOPS = 12;
 
 const num = (v: unknown) => Number(v);
 
-/** 위치를 물어볼 노선들 */
+/** 위치를 물어볼 노선들 (가까운 순) */
 export function nearRoutes(arrivals: Item[]): string[] {
   const near = arrivals.filter((a) => num(a.arrtime) <= NEAR_SEC).sort((a, b) => num(a.arrtime) - num(b.arrtime));
   return [...new Set(near.map((a) => String(a.routeid)))].slice(0, MAX_ROUTES);
+}
+
+/** 이보다 오래된 답과는 견주지 않는다 (초) */
+const MAX_FROZEN_SEC = 300;
+/** 아직 안 왔다고 아는 버스는 남은 시간이 다 지나도 이만큼은 남긴다. 앱은 다음 답을 받을 때까지 여기서 더 줄인다. */
+const MIN_SEC = 30;
+
+/**
+ * 직전 답과 똑같은 버스에는 처음 그 답을 본 때(since)를 이어 적는다.
+ * TAGO가 같은 답을 되풀이하는 동안에도 시간은 흐르므로, 답할 때 그만큼 뺀다.
+ */
+export function markSince(items: Item[], before: { at: number; items: Item[] } | undefined, now: number): Item[] {
+  const key = (a: Item) => `${a.routeid}/${a.arrtime}/${a.arrprevstationcnt}`;
+  const seen = new Map<string, number>();
+  if (before && now - before.at <= MAX_FROZEN_SEC * 1000) {
+    for (const a of before.items) seen.set(key(a), num(a.since ?? before.at));
+  }
+  return items.map((a) => ({ ...a, since: seen.get(key(a)) ?? now }));
+}
+
+/** 위치를 모르는 버스의 남은 시간. at은 TAGO에서 이 답을 받은 때 */
+export function withoutSince({ since, ...a }: Item, at: number): Item {
+  const said = num(a.arrtime);
+  const gone = since === undefined ? 0 : Math.max(0, Math.round((at - num(since)) / 1000));
+  if (gone === 0 || !(said > 0)) return a;
+  return { ...a, arrtime: Math.max(said - gone, Math.min(said, MIN_SEC)) };
 }
 
 /**
  * 한 노선의 도착 정보를 버스 위치에 맞춘다.
  * 위치에서 이 정류장에 왔거나 지나간 버스가 보일 때만 뺀다. 위치를 보내지 않는 버스는 그대로 둔다.
  */
-export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node: string): Item[] {
+export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node: string, at = 0): Item[] {
+  const plain = (list: Item[]) => list.map((a) => withoutSince(a, at));
   // 한 노선이 같은 정류장에 두 번 서기도 한다
   const here = stops.filter((s) => s.nodeid === node).map((s) => num(s.nodeord));
   const byDistance = [...arrivals].sort((a, b) => num(a.arrprevstationcnt) - num(b.arrprevstationcnt));
-  if (here.length === 0 || byDistance.length === 0) return arrivals;
+  if (here.length === 0 || byDistance.length === 0) return plain(arrivals);
 
   const farthest = num(byDistance.at(-1)!.arrprevstationcnt);
   const coming: number[] = [];
@@ -38,17 +67,23 @@ export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node:
     const left = here.map((o) => o - num(b.nodeord));
     const ahead = left.filter((n) => n > 0);
     const next = ahead.length ? Math.min(...ahead) : Infinity;
-    if (next <= farthest) coming.push(next);
+    if (next <= farthest + LAG_STOPS) coming.push(next);
     else if (left.some((n) => n <= 0 && n >= -PASSED_STOPS)) passed++;
   }
   coming.sort((a, b) => a - b);
 
-  // 버스는 앞으로만 가므로, 모자라는 만큼 가장 가깝다던 버스부터 지나간 것이다
-  const kept = byDistance.slice(Math.min(passed, Math.max(0, byDistance.length - coming.length)));
-  if (kept.length !== coming.length) return kept;
+  // 버스는 앞으로만 가므로, 모자라는 만큼 가장 가깝다던 버스부터 지나간 것이다. 멀리 있다던 버스는 벌써 지나갔을 수 없다.
+  const near = byDistance.filter((a) => num(a.arrtime) <= NEAR_SEC).length;
+  const kept = byDistance.slice(Math.min(passed, near, Math.max(0, byDistance.length - coming.length)));
+  if (kept.length !== coming.length) return plain(kept);
   return kept.map((a, i) => {
     const said = num(a.arrprevstationcnt);
-    if (coming[i] >= said) return a;
-    return { ...a, arrprevstationcnt: coming[i], arrtime: Math.round((num(a.arrtime) * coming[i]) / said) };
+    const time = num(a.arrtime);
+    // 지난 시간만큼 줄이되, 지금 있는 정류장과 그다음 정류장 사이에서 걸릴 시간을 벗어나지 않게 한다.
+    // 그래야 기점에 서 있는 버스가 시간만 흘러 "곧 도착"이 되지 않는다.
+    const from = (left: number) => (said > 0 ? Math.min(time, (time * left) / said) : time);
+    const arrtime = Math.max(MIN_SEC, from(coming[i] - 1), Math.min(from(coming[i]), num(withoutSince(a, at).arrtime)));
+    const { since, ...rest } = a;
+    return { ...rest, arrprevstationcnt: Math.min(said, coming[i]), arrtime: Math.round(time > 0 ? Math.min(time, arrtime) : arrtime) };
   });
 }

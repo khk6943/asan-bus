@@ -4,6 +4,7 @@ import 'package:asan_bus/api/tago_client.dart';
 import 'package:asan_bus/models/models.dart';
 import 'package:asan_bus/screens/route_screen.dart';
 import 'package:asan_bus/screens/timetable_screen.dart';
+import 'package:asan_bus/services/search_index.dart';
 import 'package:asan_bus/services/timetables.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -13,7 +14,7 @@ import 'package:material_ui/material_ui.dart';
 const route = BusRoute(
     cityCode: '34040', routeId: 'ASB288000002', routeNo: '100', routeType: '간선버스', startStop: '신인2통 방죽안', endStop: '송악환승센터');
 
-Future<void> open(WidgetTester tester, {List<Map<String, dynamic>>? buses}) async {
+Future<void> open(WidgetTester tester, {List<Map<String, dynamic>>? buses, List<Map<String, dynamic>>? otherCityBuses}) async {
   final api = TagoClient(
     base: 'https://s.example',
     httpClient: MockClient((req) async {
@@ -22,7 +23,7 @@ Future<void> open(WidgetTester tester, {List<Map<String, dynamic>>? buses}) asyn
             for (var i = 1; i <= 5; i++)
               {'nodeid': 'N$i', 'nodenm': '정류장 $i', 'nodeord': i, 'gpslati': 36.7 + i / 1000, 'gpslong': 127.0}
           ],
-        'buses' => buses,
+        'buses' => req.url.queryParameters['city'] == '34040' ? buses : otherCityBuses,
         _ => const <Map<String, dynamic>>[],
       };
       if (items == null) return http.Response('', 502);
@@ -67,6 +68,16 @@ void main() {
   testWidgets('버스가 모두 내 정류장을 지났으면 보여준다', (tester) async {
     await open(tester, buses: [bus(5)]);
     expect(card, findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('두 도시를 다니는 노선은 두 도시의 버스를 모두 보여준다', (tester) async {
+    addTearDown(() => searchIndex.setForTest(const [], const []));
+    searchIndex.setForTest(const [], const [route, BusRoute(cityCode: '34010', routeId: 'CAB288000002', routeNo: '100')]);
+    await open(tester, buses: [], otherCityBuses: [bus(2)]);
+    expect(find.text('1대 운행중'), findsOneWidget);
+    expect(find.text('1234'), findsOneWidget);
+    expect(card, findsNothing); // 천안 버스가 오고 있다
     await tester.pumpWidget(const SizedBox());
   });
 

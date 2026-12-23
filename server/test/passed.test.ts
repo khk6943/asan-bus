@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropPassed, nearRoutes } from '../src/passed.ts';
+import { dropPassed, markSince, nearRoutes, withoutSince } from '../src/passed.ts';
 
 const stops = Array.from({ length: 40 }, (_, i) => ({ nodeid: `S${i + 1}`, nodeord: i + 1 }));
 const bus = (nodeord: number) => ({ nodeord });
@@ -24,6 +24,35 @@ test('더 가까워진 버스는 남은 정류장과 시간을 맞춘다', () =>
 
 test('위치가 도착 정보와 맞거나 더 늦으면 그대로 둔다', () => {
   assert.deepEqual(dropPassed([arr(200, 2)], [bus(18)], stops, 'S20'), [arr(200, 2)]);
+});
+
+test('위치가 한발 늦어도 아직 안 온 버스를 앞서 지나간 버스로 잘못 알고 빼지 않는다 (2026-12-23 22:15 87번)', () => {
+  assert.deepEqual(dropPassed([arr(58, 1)], [bus(10), bus(20)], stops, 'S12'), [arr(58, 1)]);
+});
+
+test('멀리 있다던 버스는 위치가 안 보여도 지나갔다고 하지 않는다', () => {
+  assert.deepEqual(dropPassed([arr(1600, 15)], [bus(25)], stops, 'S20'), [arr(1600, 15)]);
+});
+
+test('공공데이터가 같은 답을 되풀이하면 그동안 지난 시간을 뺀다', () => {
+  const first = markSince([arr(800, 9)], undefined, 1000_000);
+  const same = markSince([arr(800, 9)], { at: 1000_000, items: first }, 1030_000);
+  const again = markSince([arr(800, 9)], { at: 1030_000, items: same }, 1090_000);
+  assert.deepEqual(withoutSince(again[0], 1090_000), arr(710, 9));
+  // 바뀐 답은 새로 센다
+  assert.deepEqual(withoutSince(markSince([arr(640, 7)], { at: 1090_000, items: again }, 1120_000)[0], 1120_000), arr(640, 7));
+  // 오래전 답과 우연히 같은 것은 새 답이다
+  assert.deepEqual(withoutSince(markSince([arr(800, 9)], { at: 1000_000, items: first }, 1400_000)[0], 1400_000), arr(800, 9));
+  // 위치를 모르는 버스는 시간이 다 지나도 남긴다
+  assert.deepEqual(withoutSince({ ...arr(60, 1), since: 0 }, 200_000), arr(30, 1));
+});
+
+test('시간이 흘러도 버스가 있는 자리보다 앞서 줄이지 않는다', () => {
+  const old = { ...arr(400, 4), since: 0 };
+  assert.deepEqual(dropPassed([old], [bus(16)], stops, 'S20', 50_000), [arr(350, 4)]);
+  // 기점에 서 있는 버스는 시간만 흘러 "곧 도착"이 되지 않는다
+  assert.deepEqual(dropPassed([old], [bus(16)], stops, 'S20', 240_000), [arr(300, 4)]);
+  assert.deepEqual(dropPassed([old], [bus(18)], stops, 'S20', 50_000), [arr(200, 2)]);
 });
 
 test('지나간 버스가 보이지 않으면 빼지 않는다', () => {

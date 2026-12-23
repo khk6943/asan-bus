@@ -159,8 +159,10 @@ String formatHm(String raw) {
   return '${p.substring(0, 2)}:${p.substring(2, 4)}';
 }
 
+bool isSoon(int seconds, int stopsAway) => seconds < 60 || stopsAway <= 1 && seconds < 120;
+
 String formatArrival(int seconds, int stopsAway) {
-  if (seconds < 60 || stopsAway <= 1 && seconds < 120) return '곧 도착';
+  if (isSoon(seconds, stopsAway)) return '곧 도착';
   return '${seconds ~/ 60}분';
 }
 
