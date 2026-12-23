@@ -19,17 +19,15 @@ geo=$!
     sleep 1
   done ) &
 grant=$!
-adb logcat -c
-adb logcat -s flutter:I | while read -r line; do
+flutter test integration_test/screenshots_test.dart -d emulator-5554 -r expanded 2>&1 | while IFS= read -r line; do
+  printf '%s\n' "$line"
   case "$line" in
     *"SHOT "*)
       name=$(printf '%s' "${line##*SHOT }" | tr -cd 'a-z0-9-')
-      adb exec-out screencap -p > "screenshots/$name.png" ;;
+      adb exec-out screencap -p > "screenshots/$name.png" </dev/null ;;
   esac
-done &
-flutter test integration_test/screenshots_test.dart -d emulator-5554
-code=$?
+done
+code=${PIPESTATUS[0]}
 kill $geo $grant
-adb logcat -d -s flutter:I > screenshots/log.txt
 ls -l screenshots
 exit $code

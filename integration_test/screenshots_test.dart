@@ -1,9 +1,11 @@
 // 스토어에 올릴 화면 사진을 찍는다. take_screenshots.sh가 이 파일을 실행하고 "SHOT 이름"마다 화면을 찍는다.
 import 'package:asan_bus/main.dart' as app;
+import 'package:asan_bus/screens/favorites_screen.dart';
 import 'package:asan_bus/screens/nearby_screen.dart';
 import 'package:asan_bus/screens/search_screen.dart';
 import 'package:asan_bus/services/favorites.dart';
 import 'package:asan_bus/services/search_index.dart';
+import 'package:asan_bus/widgets/common.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -62,9 +64,10 @@ void main() {
     await shot('stop');
     await home();
 
-    await tester.scrollUntilVisible(find.text(route.routeNo).last, 200,
-        scrollable: find.byType(Scrollable).last);
-    await tester.tap(find.text(route.routeNo).last);
+    final routeCard = find.descendant(of: find.byType(FavoritesScreen), matching: find.byType(RouteNoBadge));
+    await tester.scrollUntilVisible(routeCard, 200,
+        scrollable: find.descendant(of: find.byType(FavoritesScreen), matching: find.byType(Scrollable)).first);
+    await tester.tap(routeCard);
     await wait(25);
     await shot('route');
     if (find.text('운행시간표').evaluate().isNotEmpty) {

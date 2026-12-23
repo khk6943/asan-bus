@@ -121,3 +121,24 @@ jobs:
         with:
           name: screenshots
           path: screenshots/
+
+  # 스토어에 올릴 파일을 저장소 주인만 보이는 초안 릴리스에 모아 둔다
+  store-files:
+    if: inputs.screenshots
+    needs: [build, screenshots]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: asan-bus-play-store
+      - uses: actions/download-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv app-release.aab asan-bus-${{ github.run_number }}.aab
+          gh release create "store-${{ github.run_number }}" --draft --repo "$GITHUB_REPOSITORY" --title "스토어 파일 ${{ github.run_number }}" --notes "구글 플레이에 올릴 파일" asan-bus-*.aab screenshots/*.png
