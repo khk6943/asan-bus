@@ -21,6 +21,9 @@ class TagoClient {
   final http.Client _http;
   final String _base;
 
+  /// 서버가 못 받았다고 하면 다시 묻기까지 쉬는 시간
+  static const retryDelay = Duration(seconds: 1);
+
   TagoClient({http.Client? httpClient, this._base = serverUrl})
       : _http = httpClient ?? http.Client();
 
@@ -96,7 +99,11 @@ class TagoClient {
       }
       if (res.statusCode == 200) return ServerReply.parse(utf8.decode(res.bodyBytes));
       if (res.statusCode == 429) throw TagoException('요청이 너무 많아요. 잠시 후 다시 시도해 주세요.');
-      throw TagoException('버스 정보 서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요. (${res.statusCode})');
+      if (res.statusCode >= 500 && attempt < 2) {
+        await Future.delayed(retryDelay); // 공공데이터 서버가 잠깐 바쁜 경우가 많다
+        continue;
+      }
+      throw TagoException('버스 정보를 주는 공공데이터 서버가 바빠요. 잠시 후 다시 시도해 주세요. (${res.statusCode})');
     }
   }
 }

@@ -38,6 +38,22 @@ test('끊기면 다시, 다 실패하면 키가 없는 오류', async () => {
   assert.equal(calls, 3);
 });
 
+test('바쁘다는 답이 이어져도 될 때까지 다시 묻고, 정한 시간이 지나면 끝낸다', async () => {
+  let calls = 0;
+  const busy = '{"response":{"header":{"resultCode":"99"}}}';
+  const items = await fetchItems('u', {
+    fetch: async () => new Response(++calls < 7 ? busy : ok([{ n: calls }])), spend: () => true, hedgeMs: [], maxAttempts: 14,
+  });
+  assert.deepEqual(items, [{ n: 7 }]);
+
+  calls = 0;
+  await assert.rejects(
+    fetchItems('u', { fetch: async () => { calls++; return new Response(busy); }, spend: () => true, hedgeMs: [], maxAttempts: 99, giveUpMs: 400 }),
+    /API 오류 99/,
+  );
+  assert.ok(calls >= 2 && calls < 6);
+});
+
 test('한도를 다 쓰면 묻지 않는다', async () => {
   await assert.rejects(fetchItems('u', { fetch: async () => assert.fail('불림'), spend: () => false }), /한도/);
 });

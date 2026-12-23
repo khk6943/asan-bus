@@ -161,7 +161,8 @@ class _StopScreenState extends State<StopScreen> {
     if (!mounted) return;
     setState(() {
       _loading = false;
-      _elapsed = 0;
+      // 하나도 못 받았으면 30초를 기다리지 않고 곧 다시 받는다
+      _elapsed = ok.any((x) => x) ? 0 : _period - 5;
       if (ok.any((x) => x)) {
         _updatedAt = DateTime.now();
         _fromCache = false;

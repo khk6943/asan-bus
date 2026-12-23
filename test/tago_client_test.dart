@@ -57,6 +57,13 @@ void main() {
     expect(calls, 2);
   });
 
+  test('서버가 한 번 못 받았다고 하면 스스로 다시 묻는다', () async {
+    var calls = 0;
+    final api = client((_) async => ++calls == 1 ? http.Response('{"error":"x"}', 502) : ok(reply(0, false, [bus20])));
+    expect(await api.arrivals('34040', 'N1'), hasLength(1));
+    expect(calls, 2);
+  });
+
   test('서버 오류는 알기 쉬운 메시지', () async {
     final api = client((_) async => http.Response('{"error":"x"}', 502));
     await expectLater(api.arrivals('34040', 'N1'), throwsA(isA<TagoException>()));

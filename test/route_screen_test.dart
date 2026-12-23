@@ -73,6 +73,8 @@ void main() {
   testWidgets('버스 위치를 받지 못했으면 보여주지 않는다', (tester) async {
     await open(tester);
     expect(card, findsNothing);
+    await tester.pump(TagoClient.retryDelay); // 한 번 더 물어도 못 받은 뒤에도
+    expect(card, findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

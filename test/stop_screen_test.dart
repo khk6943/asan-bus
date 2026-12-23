@@ -86,4 +86,29 @@ void main() {
     expect(tester.getTopLeft(find.text('240')).dy, lessThan(tester.getTopLeft(find.text('220')).dy));
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('도착 정보를 못 받으면 5초쯤 뒤에 스스로 다시 받는다', (tester) async {
+    var broken = true;
+    const stop = StopRef(cityCode: '34010', nodeId: 'T9', nodeNo: '2327', name: '코스트코', lat: 36.8, lng: 127.1);
+    searchIndex.setForTest(const [stop], const []);
+    final api = TagoClient(
+      base: 'https://s.example',
+      httpClient: MockClient((req) async => broken
+          ? http.Response('{"error":"x"}', 502)
+          : http.Response.bytes(
+              utf8.encode(jsonEncode({'age': 0, 'stale': false, 'items': req.url.path.endsWith('stop-routes') ? routes : []})), 200)),
+    );
+    await tester.pumpWidget(MaterialApp(home: StopScreen(stop: const MergedStop([stop]), api: api)));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.textContaining('공공데이터 서버가 바빠요'), findsOneWidget);
+    broken = false;
+    for (var i = 0; i < 7; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.textContaining('공공데이터 서버가 바빠요'), findsNothing);
+    expect(find.text('240'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

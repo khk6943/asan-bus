@@ -56,15 +56,21 @@ export class BusHub extends DurableObject<Env> {
           spend: () => this.spend(kind.api),
           // 전체 목록은 커서 오래 걸린다. 중복 요청 없이 기다린다.
           // 보여줄 게 없어 사용자가 기다릴 때는 더 일찍, 더 여러 번 묻는다.
-          ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : urgent ? { hedgeMs: [900, 1800, 3000], maxAttempts: 5 } : { hedgeMs: [4000] }),
+          ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : urgent ? { hedgeMs: [900, 1800, 3000], maxAttempts: 14 } : { hedgeMs: [4000] }),
         });
         if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
         return JSON.stringify(pick(items, kind.fields));
       });
       return { status: 200, body: `{"age":${r.age},"stale":${r.stale},"items":${r.json}}` };
     } catch (e) {
-      return failure(502, e instanceof TagoError ? e.message : '서버 오류');
+      const why = e instanceof TagoError ? e.message : '서버 오류';
+      this.count(`실패 ${name} ${why}`);
+      return failure(502, why);
     }
+  }
+
+  private count(what: string): void {
+    this.sql.exec('INSERT INTO usage (key, calls) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET calls = calls + 1', `${koreanDay()}:${what}`);
   }
 
   usage(): Record<string, number> {

@@ -55,6 +55,8 @@ export interface FetchOptions {
   /** 답이 늦으면 같은 요청을 하나 더 보내는 시점 */
   hedgeMs?: number[];
   maxAttempts?: number;
+  /** 이 시간이 지나면 새로 묻지 않는다 */
+  giveUpMs?: number;
 }
 
 /**
@@ -62,12 +64,15 @@ export interface FetchOptions {
  * 실패하면 바로 다시 보내고, 늦으면 하나 더 보내서 먼저 온 답을 쓴다.
  */
 export function fetchItems(url: string, opts: FetchOptions): Promise<Item[]> {
-  const { timeoutMs = 8000, hedgeMs = [1800, 4000], maxAttempts = 4 } = opts;
+  const { timeoutMs = 8000, hedgeMs = [1800, 4000], maxAttempts = 4, giveUpMs = 30000 } = opts;
+  const startedAt = Date.now();
   return new Promise((resolve, reject) => {
     const timers: ReturnType<typeof setTimeout>[] = [];
     const controllers = new Set<AbortController>();
     let started = 0;
     let done = false;
+    let lastError = new TagoError('공공데이터 서버 연결 실패');
+    const canAsk = () => started < maxAttempts && Date.now() - startedAt < giveUpMs;
 
     const finish = (end: () => void) => {
       if (done) return;
@@ -78,7 +83,11 @@ export function fetchItems(url: string, opts: FetchOptions): Promise<Item[]> {
     };
 
     const attempt = async () => {
-      if (done || started >= maxAttempts) return;
+      if (done) return;
+      if (!canAsk()) {
+        if (controllers.size === 0) finish(() => reject(lastError));
+        return;
+      }
       if (!opts.spend()) {
         if (controllers.size === 0) finish(() => reject(new TagoError('하루 사용 한도 초과', true)));
         return;
@@ -96,10 +105,11 @@ export function fetchItems(url: string, opts: FetchOptions): Promise<Item[]> {
         controllers.delete(controller);
         if (done) return;
         if (e instanceof TagoError && e.fatal) finish(() => reject(e));
-        else if (started < maxAttempts) timers.push(setTimeout(attempt, 150 * n));
-        // 주소에 키가 들어 있으므로 원래 오류 메시지는 밖으로 내보내지 않는다
-        else if (controllers.size === 0) {
-          finish(() => reject(e instanceof TagoError ? e : new TagoError('공공데이터 서버 연결 실패')));
+        else {
+          // 주소에 키가 들어 있으므로 원래 오류 메시지는 밖으로 내보내지 않는다
+          if (e instanceof TagoError) lastError = e;
+          if (canAsk()) timers.push(setTimeout(attempt, Math.min(150 * n, 600)));
+          else if (controllers.size === 0) finish(() => reject(lastError));
         }
       } finally {
         clearTimeout(timeout);
