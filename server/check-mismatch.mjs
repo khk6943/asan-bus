@@ -89,7 +89,7 @@ await each(shared.slice(0, 12), async (a) => {
 console.log(`\n${clock()} 지켜보기 ${watch.length}곳`);
 await Promise.all(watch.map(async ({ city, r, s }) => {
   const lines = [`\n== ${r.routeno} ${r.routeid} → ${s.nodenm} ${s.nodeid} 순번 ${s.nodeord}`];
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < 26; i++) {
     const [arr, loc] = await Promise.all([tryGet(`arrivals?city=${city}&node=${s.nodeid}&wait=1`), tryGet(`buses?city=${city}&route=${r.routeid}&wait=1`)]);
     lines.push(`${clock()} 나이 ${arr?.age} [${arr?.items.filter((a) => a.routeid === r.routeid).map(short).join(', ')}] 위치 ${loc?.items.map((b) => `${b.vehicleno}@${b.nodeord}`).join(' ')}`);
     await sleep(17_000);
