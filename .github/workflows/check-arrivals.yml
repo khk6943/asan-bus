@@ -9,13 +9,13 @@ on:
       script:
         description: 돌릴 확인 스크립트
         type: choice
-        options: [check-mismatch.mjs, check-passed.mjs, check-failures.mjs, check-arrivals.mjs]
+        options: [check-shared.mjs, check-mismatch.mjs, check-passed.mjs, check-failures.mjs, check-arrivals.mjs]
 
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: node server/${{ inputs.script || 'check-mismatch.mjs' }}
+      - run: node server/${{ inputs.script || 'check-shared.mjs' }}
         env:
           SERVER: https://asan-bus.bus-28875285.workers.dev
