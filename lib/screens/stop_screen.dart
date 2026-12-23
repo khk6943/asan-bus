@@ -53,11 +53,10 @@ class _StopScreenState extends State<StopScreen> {
       if (isBeingViewed(context)) _refresh();
     });
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      setState(() {
-        _readKnown();
-        if (!_loading) _elapsed++;
-      });
-      if (!_loading && _elapsed >= _period && isBeingViewed(context)) _refresh();
+      if (!_loading) _elapsed++;
+      if (!isBeingViewed(context)) return;
+      setState(_readKnown);
+      if (!_loading && _elapsed >= _period) _refresh();
     });
   }
 

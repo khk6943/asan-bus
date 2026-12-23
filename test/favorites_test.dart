@@ -32,6 +32,16 @@ void main() {
     expect(favorites.stops.map((s) => s.members.length), [2, 1]);
   });
 
+  test('같은 자리의 두 도시 정류장을 따로 넣어 두었으면 묶을 때 하나만 남는다', () async {
+    SharedPreferences.setMockInitialValues({});
+    await favorites.load();
+    await favorites.toggleStop(MergedStop([a]));
+    await favorites.toggleStop(MergedStop([other]));
+    await favorites.toggleStop(MergedStop([c]));
+    await favorites.upgradeStop(MergedStop([a, c]));
+    expect(favorites.stops.map((s) => s.primary.nodeId), ['A', 'B']);
+  });
+
   test('예전에 겹쳐 저장된 것은 하나로, 깨진 것은 건너뛴다', () async {
     SharedPreferences.setMockInitialValues({
       'fav_stops': [jsonEncode(MergedStop([a, c]).toJson()), '{깨짐', jsonEncode(MergedStop([c, a]).toJson())],

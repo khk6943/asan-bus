@@ -61,12 +61,20 @@ class _RouteScreenState extends State<RouteScreen> {
     _load();
     // 앱을 다시 열면 기다리지 않고 바로 새로 받는다
     _lifecycle = AppLifecycleListener(onResume: () {
-      if (isBeingViewed(context)) _loadBuses();
+      if (_stops != null && isBeingViewed(context)) _loadBuses();
     });
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_loadingBuses) return;
-      setState(() => _elapsed++);
-      if (_elapsed >= _period && isBeingViewed(context)) _loadBuses();
+      _elapsed++;
+      if (!isBeingViewed(context)) return;
+      setState(() {});
+      if (_elapsed < _period) return;
+      if (_stops != null) {
+        _loadBuses();
+      } else if (_error != null) {
+        _elapsed = 0;
+        _load(); // 정류장 목록을 못 받았으면 스스로 다시 받는다
+      }
     });
   }
 
@@ -455,7 +463,7 @@ class _RouteScreenState extends State<RouteScreen> {
     final color = routeColor(_route.routeType);
     return FlutterMap(
       options: MapOptions(
-        initialCameraFit: CameraFit.coordinates(coordinates: points, padding: const EdgeInsets.all(32)),
+        initialCameraFit: CameraFit.coordinates(coordinates: points, padding: const EdgeInsets.all(32), maxZoom: 17),
       ),
       children: [
         osmTileLayer(),
@@ -467,18 +475,21 @@ class _RouteScreenState extends State<RouteScreen> {
               width: 14,
               height: 14,
               child: GestureDetector(
-                onTap: () => ScaffoldMessenger.of(context)
-                  ..hideCurrentSnackBar()
-                  ..showSnackBar(SnackBar(
-                    content: Text(s.stop.name),
-                    action: SnackBarAction(
-                      label: '도착 정보',
-                      onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => StopScreen(stop: MergedStop([s.stop]), api: widget.api))),
-                    ),
-                  )),
+                onTap: () {
+                  // 안내줄은 이 화면을 닫은 뒤에도 잠깐 남아 있어서, 이 화면 없이도 열 수 있게 한다
+                  final navigator = Navigator.of(context);
+                  final api = widget.api;
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(SnackBar(
+                      content: Text(s.stop.name),
+                      action: SnackBarAction(
+                        label: '도착 정보',
+                        onPressed: () => navigator.push(
+                            MaterialPageRoute(builder: (_) => StopScreen(stop: MergedStop([s.stop]), api: api))),
+                      ),
+                    ));
+                },
                 child: Container(
                   decoration: BoxDecoration(
                     color: Colors.white,

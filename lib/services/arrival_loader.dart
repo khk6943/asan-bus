@@ -60,8 +60,14 @@ class StopRoutesCache {
   static final _data = <String, List<BusRoute>>{};
   static List<BusRoute>? get(StopRef s) => _data['${s.cityCode}:${s.nodeId}'];
 
-  static Future<List<BusRoute>> load(TagoClient api, StopRef s) async =>
-      _data['${s.cityCode}:${s.nodeId}'] ??= await api.stopRoutes(s.cityCode, s.nodeId);
+  static Future<List<BusRoute>> load(TagoClient api, StopRef s) async {
+    final known = get(s);
+    if (known != null) return known;
+    final routes = await api.stopRoutes(s.cityCode, s.nodeId);
+    // 빈 목록은 공공데이터가 잠깐 잘못 준 것일 수 있어서 기억하지 않는다
+    if (routes.isNotEmpty) _data['${s.cityCode}:${s.nodeId}'] = routes;
+    return routes;
+  }
 }
 
 /// 두 도시를 다니는 노선은 아산·천안 데이터에 앞 글자만 다른 id로 둘 다 있다.

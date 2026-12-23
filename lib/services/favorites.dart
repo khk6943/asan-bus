@@ -53,6 +53,10 @@ class Favorites extends ChangeNotifier {
     final i = stops.indexWhere(merged.isSamePlace);
     if (i < 0 || stops[i].members.length >= merged.members.length) return;
     stops[i] = merged;
+    // 두 도시 쪽을 따로 넣어 두었던 경우 하나만 남긴다
+    for (var j = stops.length - 1; j > i; j--) {
+      if (stops[j].isSamePlace(merged)) stops.removeAt(j);
+    }
     await _save();
   }
 
