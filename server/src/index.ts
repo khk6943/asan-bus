@@ -1,8 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
-import { SharedCache } from './cache.ts';
-import { CITIES, KINDS, pick } from './kinds.ts';
+import { SharedCache, type Result } from './cache.ts';
+import { CITIES, KINDS, pick, type Kind } from './kinds.ts';
+import { dropPassed, nearRoutes } from './passed.ts';
 import { privacyPage } from './privacy.ts';
-import { TagoError, buildUrl, fetchItems, parseItems } from './tago.ts';
+import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
 import { HOLIDAYS, TIMETABLES } from './timetables.ts';
 
 interface Env {
@@ -15,6 +16,12 @@ interface Env {
 const DAILY_BUDGET = 9500;
 /** 이만큼 쓴 뒤에는 다시 묻기·겹쳐 묻기를 멈춘다. 공공데이터 서버가 오래 아픈 날에도 저녁까지 한 번씩은 물을 수 있게 남긴다. */
 const RETRY_BUDGET = 7000;
+/** 지나간 버스를 가려내려고 버스 위치를 묻는 것은 이만큼까지만. 노선 화면이 쓸 몫을 남긴다. */
+const VERIFY_BUDGET = 7000;
+/** 지나간 버스를 가려낼 때 쓰는 위치는 노선 화면보다 조금 더 오래된 것도 괜찮다 */
+const VERIFY_LOCATION = { fresh: 25, stale: 60 };
+/** 버스 위치를 이만큼만 기다린다. 늦으면 도착 정보를 그대로 준다. */
+const VERIFY_WAIT_MS = 5000;
 /** 한 IP가 1분에 물을 수 있는 횟수. 통신사는 여러 폰이 IP를 같이 쓰므로 넉넉하게. */
 const PER_IP_PER_MINUTE = 240;
 
@@ -47,28 +54,71 @@ export class BusHub extends DurableObject<Env> {
     if (!apiKey) return failure(503, '서버에 API 키가 없음');
     if (this.tooMany(ip)) return failure(429, '요청이 너무 많음');
 
-    const kind = KINDS[name];
-    const params: Record<string, string> = { cityCode: city, numOfRows: String(kind.rows), pageNo: '1' };
-    if (kind.id) params[kind.id[1]] = id;
-    const isList = !kind.id;
     try {
-      const r = await this.cache.get(`${name}:${city}:${id}`, kind, wait, async (urgent) => {
-        const items = await fetchItems(buildUrl(kind.path, params, apiKey), {
-          fetch: (url, init) => fetch(url, init),
-          spend: (extra) => this.spend(kind.api, extra ? RETRY_BUDGET : DAILY_BUDGET),
-          // 전체 목록은 커서 오래 걸린다. 중복 요청 없이 기다린다.
-          // 보여줄 게 없어 사용자가 기다릴 때는 더 일찍, 더 여러 번 묻는다.
-          ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : urgent ? { hedgeMs: [400, 1200, 2500], maxAttempts: 14 } : { hedgeMs: [4000] }),
-        });
-        if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
-        return JSON.stringify(pick(items, kind.fields));
-      });
+      let r = await this.load(name, city, id, wait, apiKey);
+      if (name === 'arrivals') r = await this.withoutPassed(r, city, id, wait, apiKey);
       return { status: 200, body: `{"age":${r.age},"stale":${r.stale},"items":${r.json}}` };
     } catch (e) {
       const why = e instanceof TagoError ? e.message : '서버 오류';
       this.count(`실패 ${name} ${why}`);
       return failure(502, why);
     }
+  }
+
+  private load(name: string, city: string, id: string, wait: boolean, apiKey: string, age: Pick<Kind, 'fresh' | 'stale'> = KINDS[name]): Promise<Result> {
+    const kind = KINDS[name];
+    const params: Record<string, string> = { cityCode: city, numOfRows: String(kind.rows), pageNo: '1' };
+    if (kind.id) params[kind.id[1]] = id;
+    const isList = !kind.id;
+    return this.cache.get(`${name}:${city}:${id}`, age, wait, async (urgent) => {
+      const items = await fetchItems(buildUrl(kind.path, params, apiKey), {
+        fetch: (url, init) => fetch(url, init),
+        spend: (extra) => this.spend(kind.api, extra ? RETRY_BUDGET : DAILY_BUDGET),
+        // 전체 목록은 커서 오래 걸린다. 중복 요청 없이 기다린다.
+        // 보여줄 게 없어 사용자가 기다릴 때는 더 일찍, 더 여러 번 묻는다.
+        ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : urgent ? { hedgeMs: [400, 1200, 2500], maxAttempts: 14 } : { hedgeMs: [4000] }),
+      });
+      if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
+      return JSON.stringify(pick(items, kind.fields));
+    });
+  }
+
+  /**
+   * 도착 정보에서 이미 지나간 버스를 뺀다. 버스 위치가 아직 없으면 기다리게 하지 않고 stale로 답한다.
+   * 그러면 앱이 먼저 보여준 뒤 wait=1로 다시 묻고, 그때 위치를 받아서 맞춘다.
+   */
+  private async withoutPassed(r: Result, city: string, node: string, wait: boolean, apiKey: string): Promise<Result> {
+    let items: Item[] = JSON.parse(r.json);
+    const routes = nearRoutes(items);
+    if (routes.length === 0) return r;
+    let unverified = false;
+    const canAsk = this.used('location') < VERIFY_BUDGET && this.used('route') < VERIFY_BUDGET;
+    const known = await Promise.all(routes.map(async (route) => {
+      const saved = (busAge: number) => {
+        const buses = this.cache.peek(`buses:${city}:${route}`, busAge);
+        const stops = this.cache.peek(`route-stops:${city}:${route}`, KINDS['route-stops'].stale);
+        return buses && stops ? { route, buses, stops } : null;
+      };
+      if (wait && canAsk) {
+        const load = Promise.all([
+          this.load('buses', city, route, true, apiKey, VERIFY_LOCATION),
+          this.load('route-stops', city, route, false, apiKey),
+        ]).then(([buses, stops]) => ({ route, buses: buses.json, stops: stops.json }));
+        const late = new Promise<null>((done) => setTimeout(() => done(null), VERIFY_WAIT_MS));
+        const got = await Promise.race([load, late]).catch(() => null);
+        if (got) return got;
+      } else if (canAsk && !saved(VERIFY_LOCATION.stale)) unverified = true;
+      // 지나간 버스는 되돌아오지 않으므로 조금 오래된 위치라도 쓴다
+      return saved(KINDS.arrivals.stale);
+    }));
+    for (const k of known) {
+      if (!k) continue;
+      const mine = items.filter((a) => a.routeid === k.route);
+      const right = dropPassed(mine, JSON.parse(k.buses), JSON.parse(k.stops), node);
+      items = [...items.filter((a) => a.routeid !== k.route), ...right];
+    }
+    // 앱은 더 나중에 받은 답만 쓴다. 곧 올 맞춘 답이 반올림 때문에 밀리지 않게 3초 앞선 것으로 답한다.
+    return { age: r.age + (unverified ? 3 : 0), stale: r.stale || unverified, json: JSON.stringify(items) };
   }
 
   private count(what: string): void {
@@ -85,11 +135,16 @@ export class BusHub extends DurableObject<Env> {
     return probeTago(this.env, city, node);
   }
 
+  /** 오늘 이 API를 쓴 횟수 */
+  private used(api: string): number {
+    return this.sql.exec<{ calls: number }>('SELECT calls FROM usage WHERE key = ?', `${koreanDay()}:${api}`).toArray()[0]?.calls ?? 0;
+  }
+
   /** 하루 한도 안이면 한 번 쓴 것으로 기록한다. */
   private spend(api: string, limit = DAILY_BUDGET): boolean {
     const day = koreanDay();
     const key = `${day}:${api}`;
-    const used = this.sql.exec<{ calls: number }>('SELECT calls FROM usage WHERE key = ?', key).toArray()[0]?.calls ?? 0;
+    const used = this.used(api);
     if (used >= limit) return false;
     if (used === 0) {
       // 새 날의 첫 호출 때 지난 기록과 다시 쓰지 않을 답을 지운다

@@ -5,12 +5,17 @@ on:
     branches: ["**"]
     paths: ["server/check-*.mjs", ".github/workflows/check-arrivals.yml"]
   workflow_dispatch:
+    inputs:
+      script:
+        description: 돌릴 확인 스크립트
+        type: choice
+        options: [check-passed.mjs, check-failures.mjs, check-arrivals.mjs]
 
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: node server/check-failures.mjs
+      - run: node server/${{ inputs.script || 'check-passed.mjs' }}
         env:
           SERVER: https://asan-bus.bus-28875285.workers.dev

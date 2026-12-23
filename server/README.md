@@ -5,6 +5,7 @@
 - `GET /v1/arrivals?city=34040&node=...`, `/v1/stop-routes` (`node=...`), `/v1/buses`, `/v1/route`, `/v1/route-stops` (`route=...`), `/v1/stops`, `/v1/routes`, `/v1/timetables`
 - 답: `{"age": 받은 지 몇 초, "stale": 오래된 정보인지, "items": [...]}`. `stale`이면 `&wait=1`로 다시 물어 새 정보를 받는다.
 - 모든 요청이 `BusHub`(Durable Object) 하나로 모여서, 같은 정류장을 여러 명이 봐도 TAGO에는 한 번만 묻고 하루 사용량을 센다.
+- TAGO 도착 정보는 4분쯤마다만 바뀐다. 그래서 7분 안에 온다는 버스는 버스 위치와 견줘서 이미 지나간 것을 뺀다(`src/passed.ts`, 재는 스크립트는 `check-passed.mjs`).
 
 ## 시간표 바꾸기
 
