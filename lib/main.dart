@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api/tago_client.dart';
@@ -61,9 +62,13 @@ class AsanBusApp extends StatelessWidget {
       theme: buildLightTheme(),
       themeMode: ThemeMode.light, // 폰이 다크 모드여도 밝은 화면
       // 폰 아래쪽 버튼 막대(뒤로·홈)가 화면 끝을 가리지 않게 모든 화면을 막대 위에서 끝낸다
-      builder: (context, child) => ColoredBox(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        child: SafeArea(top: false, left: false, right: false, child: child!),
+      // 폰이 다크 모드여도 밝은 바탕 위의 버튼이 보이도록 어두운 색으로 그리게 한다
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: const SystemUiOverlayStyle(systemNavigationBarIconBrightness: Brightness.dark),
+        child: ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: SafeArea(top: false, left: false, right: false, child: child!),
+        ),
       ),
       home: const HomeScreen(),
     );
@@ -112,7 +117,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   @override
   Widget build(BuildContext context) {
     final pages = [
-      FavoritesScreen(api: _api),
+      FavoritesScreen(api: _api, active: _index == 0),
       NearbyScreen(api: _api),
       NearbyScreen(api: _api, mapOnly: true),
     ];

@@ -58,6 +58,24 @@ test('한도를 다 쓰면 묻지 않는다', async () => {
   await assert.rejects(fetchItems('u', { fetch: async () => assert.fail('불림'), spend: () => false }), /한도/);
 });
 
+test('다시 묻기 몫을 다 쓰면 처음 한 번만 묻고 원래 오류를 알린다', async () => {
+  let calls = 0;
+  await assert.rejects(
+    fetchItems('u', {
+      fetch: async () => { calls++; return new Response('{"response":{"header":{"resultCode":"99"}}}'); },
+      spend: (extra) => !extra, maxAttempts: 14,
+    }),
+    /API 오류 99/,
+  );
+  assert.equal(calls, 1);
+});
+
+test('공공데이터 쪽에서 한도를 넘었다고 하면 다시 묻지 않는다', () => {
+  for (const body of ['API token quota exceeded', '{"response":{"header":{"resultCode":"22"}}}']) {
+    assert.throws(() => parseItems(body), { fatal: true });
+  }
+});
+
 test('저장: 새것은 그대로, 오래되면 먼저 주고 뒤에서 새로, 겹치면 한 번만', async () => {
   let now = 0, loads = 0, broken = false;
   const data = new Map<string, Entry>();

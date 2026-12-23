@@ -13,6 +13,8 @@ interface Env {
 
 /** TAGO 개발계정 한도를 API마다 하루 10,000번으로 보고 조금 남겨 둔다. */
 const DAILY_BUDGET = 9500;
+/** 이만큼 쓴 뒤에는 다시 묻기·겹쳐 묻기를 멈춘다. 공공데이터 서버가 오래 아픈 날에도 저녁까지 한 번씩은 물을 수 있게 남긴다. */
+const RETRY_BUDGET = 7000;
 /** 한 IP가 1분에 물을 수 있는 횟수. 통신사는 여러 폰이 IP를 같이 쓰므로 넉넉하게. */
 const PER_IP_PER_MINUTE = 240;
 
@@ -53,7 +55,7 @@ export class BusHub extends DurableObject<Env> {
       const r = await this.cache.get(`${name}:${city}:${id}`, kind, wait, async (urgent) => {
         const items = await fetchItems(buildUrl(kind.path, params, apiKey), {
           fetch: (url, init) => fetch(url, init),
-          spend: () => this.spend(kind.api),
+          spend: (extra) => this.spend(kind.api, extra ? RETRY_BUDGET : DAILY_BUDGET),
           // 전체 목록은 커서 오래 걸린다. 중복 요청 없이 기다린다.
           // 보여줄 게 없어 사용자가 기다릴 때는 더 일찍, 더 여러 번 묻는다.
           ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : urgent ? { hedgeMs: [400, 1200, 2500], maxAttempts: 14 } : { hedgeMs: [4000] }),
@@ -84,11 +86,11 @@ export class BusHub extends DurableObject<Env> {
   }
 
   /** 하루 한도 안이면 한 번 쓴 것으로 기록한다. */
-  private spend(api: string): boolean {
+  private spend(api: string, limit = DAILY_BUDGET): boolean {
     const day = koreanDay();
     const key = `${day}:${api}`;
     const used = this.sql.exec<{ calls: number }>('SELECT calls FROM usage WHERE key = ?', key).toArray()[0]?.calls ?? 0;
-    if (used >= DAILY_BUDGET) return false;
+    if (used >= limit) return false;
     if (used === 0) {
       // 새 날의 첫 호출 때 지난 기록과 다시 쓰지 않을 답을 지운다
       this.sql.exec('DELETE FROM usage WHERE key < ?', day);

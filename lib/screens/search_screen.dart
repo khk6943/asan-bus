@@ -90,6 +90,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     _debounce?.cancel();
     final q = text.trim();
     if (q.isEmpty) {
+      _searchId++; // 목록을 기다리던 검색이 있으면 취소
       setState(() {
         _stops = null;
         _routes = null;
@@ -103,7 +104,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
       setState(() {
         _loading = false;
         _error = null;
-        _routes = RegExp(r'\d').hasMatch(q) ? searchIndex.searchRoutes(q) : <BusRoute>[];
+        _routes = searchIndex.searchRoutes(q);
         _stops = searchIndex.searchStops(q);
       });
       _pickTab(q);
@@ -252,11 +253,8 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
         ]),
       );
 
-  Widget _routeTile(BusRoute r) => GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTapDown: (_) => _remember(_controller.text.trim()),
-        child: routeTile(context, r, widget.api),
-      );
+  Widget _routeTile(BusRoute r) =>
+      routeTile(context, r, widget.api, onOpen: () => _remember(_controller.text.trim()));
 
   Widget _stopTile(MergedStop s) => ListTile(
         leading: const CircleAvatar(
@@ -333,7 +331,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
   }
 }
 
-Widget routeTile(BuildContext context, BusRoute r, TagoClient api) => ListTile(
+Widget routeTile(BuildContext context, BusRoute r, TagoClient api, {VoidCallback? onOpen}) => ListTile(
       leading: RouteNoBadge(r.routeNo, r.routeType),
       title: Text(r.startStop.isEmpty ? r.routeType : '${r.startStop} → ${r.endStop}',
           maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -342,9 +340,16 @@ Widget routeTile(BuildContext context, BusRoute r, TagoClient api) => ListTile(
         child: Row(children: [
           CityChip(cityName(r.cityCode)),
           const SizedBox(width: 6),
-          Text(r.routeType, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          Flexible(
+            child: Text(r.routeType,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          ),
         ]),
       ),
-      onTap: () => Navigator.push(
-          context, MaterialPageRoute(builder: (_) => RouteScreen(route: r, api: api))),
+      onTap: () {
+        onOpen?.call();
+        Navigator.push(context, MaterialPageRoute(builder: (_) => RouteScreen(route: r, api: api)));
+      },
     );

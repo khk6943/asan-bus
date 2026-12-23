@@ -1,7 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_map/flutter_map.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,7 +10,9 @@ import '../config.dart';
 import '../models/models.dart';
 import '../services/favorites.dart';
 import '../services/search_index.dart';
+import '../services/location.dart';
 import '../services/timetables.dart';
+import '../services/visibility.dart';
 import '../widgets/common.dart';
 import '../widgets/refresh_strip.dart';
 import 'stop_screen.dart';
@@ -34,17 +36,20 @@ class RouteScreen extends StatefulWidget {
 
 class _RouteScreenState extends State<RouteScreen> {
   static const _period = 30;
-  static const _rowHeight = 60.0;
+  /// 글자를 크게 쓰는 폰에서는 줄도 높인다
+  double get _rowHeight => 60 * math.max(1, MediaQuery.textScalerOf(context).scale(15) / 15);
 
   late BusRoute _route = widget.route;
   List<RouteStop>? _stops;
   List<BusLocation> _buses = [];
-  bool _busesKnown = false; // 버스 위치를 한 번이라도 받았는지
+  bool _busesKnown = false; // 믿을 만한 버스 위치가 있는지
+  DateTime? _busesAt;
   Object? _error;
   bool _loadingBuses = false;
   bool _showMap = false;
   int _elapsed = 0;
   Timer? _ticker;
+  late final AppLifecycleListener _lifecycle;
   final _scroll = ScrollController();
 
   @override
@@ -54,16 +59,29 @@ class _RouteScreenState extends State<RouteScreen> {
     timetables.addListener(_onChange);
     timetables.refreshIfOld(widget.api);
     _load();
+    // 앱을 다시 열면 기다리지 않고 바로 새로 받는다
+    _lifecycle = AppLifecycleListener(onResume: () {
+      if (_stops != null && isBeingViewed(context)) _loadBuses();
+    });
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_loadingBuses) return;
-      setState(() => _elapsed++);
-      if (_elapsed >= _period) _loadBuses();
+      _elapsed++;
+      if (!isBeingViewed(context)) return;
+      setState(() {});
+      if (_elapsed < _period) return;
+      if (_stops != null) {
+        _loadBuses();
+      } else if (_error != null) {
+        _elapsed = 0;
+        _load(); // 정류장 목록을 못 받았으면 스스로 다시 받는다
+      }
     });
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _lifecycle.dispose();
     favorites.removeListener(_onChange);
     timetables.removeListener(_onChange);
     _scroll.dispose();
@@ -101,12 +119,20 @@ class _RouteScreenState extends State<RouteScreen> {
         setState(() {
           _buses = buses;
           _busesKnown = true;
+          _busesAt = DateTime.now();
         });
       }
 
       show(await widget.api.busLocations(_route.cityCode, _route.routeId, onStale: show));
     } catch (_) {
-      // 위치 정보는 실패해도 정류장 목록은 보여준다
+      // 위치 정보는 실패해도 정류장 목록은 보여준다. 오래된 버스 위치는 지운다
+      final at = _busesAt;
+      if (mounted && at != null && DateTime.now().difference(at) > const Duration(minutes: 3)) {
+        setState(() {
+          _buses = [];
+          _busesKnown = false;
+        });
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -136,14 +162,12 @@ class _RouteScreenState extends State<RouteScreen> {
   Future<void> _jumpToNearest() async {
     final stops = _stops;
     if (stops == null || stops.isEmpty) return;
-    Position? p;
-    try {
-      p = await Geolocator.getLastKnownPosition() ??
-          await Geolocator.getCurrentPosition(
-              locationSettings: const LocationSettings(timeLimit: Duration(seconds: 5)));
-    } catch (_) {}
+    final (position: p, :problem) = await findMyLocation(timeLimit: const Duration(seconds: 5));
+    if (!mounted) return;
     if (p == null) {
-      _scrollToHighlight();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('$problem 가까운 정류장으로 갈 수 없어요')));
       return;
     }
     var best = 0;
@@ -157,13 +181,11 @@ class _RouteScreenState extends State<RouteScreen> {
     }
     if (_showMap) setState(() => _showMap = false);
     _scrollToIndex(best);
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(
-            content: Text('내 위치에서 가까운 ${stops[best].stop.name} (${bestD.round()}m)'),
-            duration: const Duration(seconds: 2)));
-    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text('내 위치에서 가까운 ${stops[best].stop.name} (${bestD.round()}m)'),
+          duration: const Duration(seconds: 2)));
   }
 
   /// 같은 번호의 반대 방향 노선 (기점·종점이 서로 바뀐 것)
@@ -175,10 +197,9 @@ class _RouteScreenState extends State<RouteScreen> {
         .toList();
     if (same.isEmpty) return null;
     String n(String s) => SearchIndex.normalize(s).replaceAll('건너', '').replaceAll(RegExp(r'[()]'), '');
-    return same.firstWhere(
-      (r) => n(r.startStop).contains(n(_route.endStop)) || n(_route.endStop).contains(n(r.startStop)),
-      orElse: () => same.first,
-    );
+    // 이름이 조금 달라 못 찾으면, 같은 곳에서 떠나는(같은 방향) 노선은 빼고 고른다
+    return same.where((r) => n(r.startStop).contains(n(_route.endStop)) || n(_route.endStop).contains(n(r.startStop))).firstOrNull ??
+        same.where((r) => n(r.startStop) != n(_route.startStop)).firstOrNull;
   }
 
   @override
@@ -215,7 +236,7 @@ class _RouteScreenState extends State<RouteScreen> {
         _header(),
         RefreshStrip(
           left: '경유 정류장 ${_stops?.length ?? '-'}',
-          right: '${_buses.length}대 운행중',
+          right: _busesKnown ? '${_buses.length}대 운행중' : '버스 위치 확인 중',
           elapsed: _elapsed,
           period: _period,
           loading: _loadingBuses,
@@ -251,11 +272,13 @@ class _RouteScreenState extends State<RouteScreen> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Text('${typeLabel.isEmpty ? '' : '$typeLabel '}${r.routeNo}',
-              style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.bold)),
-          const SizedBox(width: 8),
-          CityChip(cityName(r.cityCode)),
-          const Spacer(),
+          Expanded(
+            child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text('${typeLabel.isEmpty ? '' : '$typeLabel '}${r.routeNo}',
+                  style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.bold)),
+              CityChip(cityName(r.cityCode)),
+            ]),
+          ),
           if (table != null)
             FilledButton.icon(
               style: FilledButton.styleFrom(
@@ -440,7 +463,7 @@ class _RouteScreenState extends State<RouteScreen> {
     final color = routeColor(_route.routeType);
     return FlutterMap(
       options: MapOptions(
-        initialCameraFit: CameraFit.coordinates(coordinates: points, padding: const EdgeInsets.all(32)),
+        initialCameraFit: CameraFit.coordinates(coordinates: points, padding: const EdgeInsets.all(32), maxZoom: 17),
       ),
       children: [
         osmTileLayer(),
@@ -452,18 +475,21 @@ class _RouteScreenState extends State<RouteScreen> {
               width: 14,
               height: 14,
               child: GestureDetector(
-                onTap: () => ScaffoldMessenger.of(context)
-                  ..hideCurrentSnackBar()
-                  ..showSnackBar(SnackBar(
-                    content: Text(s.stop.name),
-                    action: SnackBarAction(
-                      label: '도착 정보',
-                      onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => StopScreen(stop: MergedStop([s.stop]), api: widget.api))),
-                    ),
-                  )),
+                onTap: () {
+                  // 안내줄은 이 화면을 닫은 뒤에도 잠깐 남아 있어서, 이 화면 없이도 열 수 있게 한다
+                  final navigator = Navigator.of(context);
+                  final api = widget.api;
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(SnackBar(
+                      content: Text(s.stop.name),
+                      action: SnackBarAction(
+                        label: '도착 정보',
+                        onPressed: () => navigator.push(
+                            MaterialPageRoute(builder: (_) => StopScreen(stop: MergedStop([s.stop]), api: api))),
+                      ),
+                    ));
+                },
                 child: Container(
                   decoration: BoxDecoration(
                     color: Colors.white,

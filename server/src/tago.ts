@@ -11,6 +11,9 @@ export class TagoError extends Error {
   }
 }
 
+/** 한도 초과(22), 키 오류(30, 31, 32) */
+const FATAL_CODES = ['22', '30', '31', '32'];
+
 const BASE = 'https://apis.data.go.kr/1613000';
 
 export function buildUrl(path: string, params: Record<string, string>, key: string): string {
@@ -30,18 +33,21 @@ export function parseItems(text: string): Item[] {
   try {
     decoded = JSON.parse(body);
   } catch {
+    if (/quota exceeded/i.test(body)) throw new TagoError('하루 사용 한도 초과', true);
     if (body.includes('SERVICE_KEY')) throw new TagoError('API 키 오류', true);
     if (body.includes('LIMITED_NUMBER_OF_SERVICE_REQUESTS')) throw new TagoError('하루 사용 한도 초과', true);
     throw new TagoError('응답을 읽지 못함');
   }
   const code = decoded?.OpenAPI_ServiceResponse?.cmmMsgHeader?.returnReasonCode;
   if (code !== undefined) {
-    throw new TagoError(`API 오류 ${code}`, ['22', '30', '31', '32'].includes(String(code)));
+    throw new TagoError(`API 오류 ${code}`, FATAL_CODES.includes(String(code)));
   }
   const response = decoded?.response;
   if (!response) throw new TagoError('응답 형식이 다름');
   const resultCode = response.header?.resultCode;
-  if (resultCode !== undefined && String(resultCode) !== '00') throw new TagoError(`API 오류 ${resultCode}`);
+  if (resultCode !== undefined && String(resultCode) !== '00') {
+    throw new TagoError(`API 오류 ${resultCode}`, FATAL_CODES.includes(String(resultCode)));
+  }
   const item = response.body?.items?.item;
   if (Array.isArray(item)) return item;
   return item && typeof item === 'object' ? [item] : [];
@@ -49,8 +55,11 @@ export function parseItems(text: string): Item[] {
 
 export interface FetchOptions {
   fetch: (url: string, init: { signal: AbortSignal }) => Promise<Response>;
-  /** 요청을 하나 보내기 직전에 부른다. 하루 한도를 넘으면 false. */
-  spend: () => boolean;
+  /**
+   * 요청을 하나 보내기 직전에 부른다. 보내면 안 되면 false.
+   * extra: 첫 요청이 아니라 다시 묻거나 겹쳐 묻는 것
+   */
+  spend: (extra: boolean) => boolean;
   timeoutMs?: number;
   /** 답이 늦으면 같은 요청을 하나 더 보내는 시점 */
   hedgeMs?: number[];
@@ -88,8 +97,9 @@ export function fetchItems(url: string, opts: FetchOptions): Promise<Item[]> {
         if (controllers.size === 0) finish(() => reject(lastError));
         return;
       }
-      if (!opts.spend()) {
-        if (controllers.size === 0) finish(() => reject(new TagoError('하루 사용 한도 초과', true)));
+      const extra = started > 0;
+      if (!opts.spend(extra)) {
+        if (controllers.size === 0) finish(() => reject(extra ? lastError : new TagoError('하루 사용 한도 초과', true)));
         return;
       }
       const n = ++started;

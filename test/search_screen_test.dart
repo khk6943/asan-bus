@@ -32,4 +32,18 @@ void main() {
     expect(connections(), before);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('숫자가 없는 말로도 버스를 찾는다', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    searchIndex.setForTest(
+      const [StopRef(cityCode: '34040', nodeId: 'N1', nodeNo: '240', name: '온양온천역', lat: 36.7, lng: 127)],
+      const [BusRoute(cityCode: '34040', routeId: 'R1', routeNo: '심야1')],
+    );
+    final api = TagoClient(httpClient: MockClient((_) async => http.Response('', 500)), base: 'https://s.example');
+    await tester.pumpWidget(MaterialApp(home: SearchScreen(api: api)));
+    await tester.enterText(find.byType(TextField), '심야');
+    await tester.pumpAndSettle();
+    expect(find.text('심야1'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 }
