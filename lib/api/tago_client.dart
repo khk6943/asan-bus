@@ -36,14 +36,10 @@ class TagoClient {
       (await _get('routes', cityCode)).items.map((j) => BusRoute.fromTago(j, cityCode)).toList();
 
   /// 도착 예정 버스. [onStale]은 새 정보를 기다리는 동안 조금 지난 정보를 먼저 받는다.
-  Future<List<Arrival>> arrivals(String cityCode, String nodeId, {void Function(List<Arrival>)? onStale}) =>
+  Future<ArrivalSnapshot> arrivals(String cityCode, String nodeId, {void Function(ArrivalSnapshot)? onStale}) =>
       _live('arrivals', cityCode, {'node': nodeId}, onStale, (r) {
-        // 서버가 받은 뒤 지난 시간만큼 남은 시간을 줄인다
-        return r.items
-            .map((j) => Arrival.fromTago(j, cityCode))
-            .where((a) => a.arrTimeSec - r.age > -30)
-            .map((a) => a.withArrTime(a.arrTimeSec - r.age))
-            .toList();
+        return ArrivalSnapshot(DateTime.now().subtract(Duration(seconds: r.age)),
+            r.items.map((j) => Arrival.fromTago(j, cityCode)).toList());
       });
 
   Future<List<BusLocation>> busLocations(String cityCode, String routeId,
@@ -73,16 +69,16 @@ class TagoClient {
 
   // ───────── 공통 ─────────
 
-  Future<List<T>> _live<T>(String name, String cityCode, Map<String, String> params,
-      void Function(List<T>)? onStale, List<T> Function(ServerReply) parse) async {
+  Future<T> _live<T>(String name, String cityCode, Map<String, String> params,
+      void Function(T)? onStale, T Function(ServerReply) parse) async {
     final first = await _get(name, cityCode, params);
-    final list = parse(first);
-    if (!first.stale) return list;
-    onStale?.call(list);
+    final known = parse(first);
+    if (!first.stale) return known;
+    onStale?.call(known);
     try {
       return parse(await _get(name, cityCode, {...params, 'wait': '1'}));
     } catch (_) {
-      return list; // 새 정보를 못 받으면 조금 지난 정보라도
+      return known; // 새 정보를 못 받으면 조금 지난 정보라도
     }
   }
 

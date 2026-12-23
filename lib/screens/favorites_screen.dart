@@ -20,9 +20,9 @@ class FavoritesScreen extends StatefulWidget {
 }
 
 class _FavoritesScreenState extends State<FavoritesScreen> {
-  final Map<String, List<RouteArrivals>> _arrivals = {};
   final Map<String, Object> _errors = {};
   Timer? _timer;
+  Timer? _ticker;
   DateTime? _updatedAt;
 
   @override
@@ -31,11 +31,14 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     favorites.addListener(_onFavChanged);
     _refresh();
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
+    // 남은 시간과 "몇 초 전 정보"를 줄이고 늘린다
+    _ticker = Timer.periodic(const Duration(seconds: 5), (_) => setState(() {}));
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _ticker?.cancel();
     favorites.removeListener(_onFavChanged);
     super.dispose();
   }
@@ -47,18 +50,15 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
 
   Future<void> _refresh() async {
     final stops = List.of(favorites.stops);
-    await Future.wait(stops.map((s) async {
-      try {
-        final list = await loadArrivals(widget.api, s);
-        if (!mounted) return;
-        setState(() {
-          _arrivals[s.key] = list;
-          _errors.remove(s.key);
-        });
-      } catch (e) {
-        if (mounted) setState(() => _errors[s.key] = e);
-      }
-    }));
+    await Future.wait(stops.expand((s) => s.members.map((m) async {
+          try {
+            await refreshStopArrivals(widget.api, m, onUpdate: () {
+              if (mounted) setState(() => _errors.remove(s.key));
+            });
+          } catch (e) {
+            if (mounted) setState(() => _errors[s.key] = e);
+          }
+        })));
     if (mounted) setState(() => _updatedAt = DateTime.now());
   }
 
@@ -113,7 +113,8 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
   Widget _stopCard(MergedStop s) {
-    final list = _arrivals[s.key];
+    final known = knownArrivals(s);
+    final list = known?.list;
     final err = _errors[s.key];
     Widget body;
     if (list == null && err == null) {
@@ -124,7 +125,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     } else if (list == null || list.isEmpty) {
       body = Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Text(err != null ? '도착 정보를 불러오지 못했어요' : '지금 오는 버스가 없어요',
+        child: Text(list == null ? '도착 정보를 불러오지 못했어요' : '지금 오는 버스가 없어요',
             style: const TextStyle(color: Colors.grey, fontSize: 13)),
       );
     } else {
@@ -176,6 +177,12 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
               trailing: const Icon(Icons.chevron_right),
             ),
             body,
+            // 30초마다 새로 받으므로, 그보다 늦어질 때만 언제 정보인지 알린다
+            if (known != null && known.age.inSeconds >= 45)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Text(formatAge(known.age), style: const TextStyle(fontSize: 12, color: Color(0xFF8D6E00))),
+              ),
           ]),
         ),
       ),

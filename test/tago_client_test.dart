@@ -23,7 +23,7 @@ void main() {
       asked = req.url;
       return ok(reply(12, false, [bus20, {...bus20, 'arrtime': -30}]));
     });
-    final list = await api.arrivals('34040', 'N1');
+    final list = (await api.arrivals('34040', 'N1')).arrivals;
     expect(asked.toString(), 'https://s.example/v1/arrivals?city=34040&node=N1');
     expect(list.single.routeNo, '20');
     expect(list.single.arrTimeSec, 550);
@@ -34,17 +34,19 @@ void main() {
     final api = client((req) async => req.url.queryParameters['wait'] == '1'
         ? ok(reply(0, false, [{...bus20, 'arrtime': 480}]))
         : ok(reply(60, true, [bus20])));
-    List<Arrival>? early;
+    ArrivalSnapshot? early;
     final list = await api.arrivals('34040', 'N1', onStale: (l) => early = l);
-    expect(early!.single.arrTimeSec, 502);
-    expect(list.single.arrTimeSec, 480);
+    expect(early!.arrivals.single.arrTimeSec, 502);
+    expect(list.arrivals.single.arrTimeSec, 480);
+    expect(early!.age.inSeconds, 60);
+    expect(list.age.inSeconds, 0);
   });
 
   test('새 정보를 못 받으면 오래된 정보라도 준다', () async {
     final api = client((req) async => req.url.queryParameters.containsKey('wait')
         ? http.Response('{"error":"x"}', 502)
         : ok(reply(60, true, [bus20])));
-    expect(await api.arrivals('34040', 'N1'), hasLength(1));
+    expect((await api.arrivals('34040', 'N1')).arrivals, hasLength(1));
   });
 
   test('연결이 끊기면 한 번 더 묻는다', () async {
@@ -53,14 +55,14 @@ void main() {
       if (++calls == 1) throw http.ClientException('Connection reset by peer');
       return ok(reply(0, false, []));
     });
-    expect(await api.arrivals('34040', 'N1'), isEmpty);
+    expect((await api.arrivals('34040', 'N1')).arrivals, isEmpty);
     expect(calls, 2);
   });
 
   test('서버가 한 번 못 받았다고 하면 스스로 다시 묻는다', () async {
     var calls = 0;
     final api = client((_) async => ++calls == 1 ? http.Response('{"error":"x"}', 502) : ok(reply(0, false, [bus20])));
-    expect(await api.arrivals('34040', 'N1'), hasLength(1));
+    expect((await api.arrivals('34040', 'N1')).arrivals, hasLength(1));
     expect(calls, 2);
   });
 

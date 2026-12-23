@@ -25,4 +25,16 @@ void main() {
     ];
     expect(waitingRoutes(routes, list).map((r) => r.routeNo), ['1', '220']);
   });
+
+  test('직전 정보는 지난 시간만큼 줄여서 보여주고, 3분이 넘으면 숨긴다', () {
+    const stop = StopRef(cityCode: '34010', nodeId: 'OLD', nodeNo: '1', name: 'a', lat: 1, lng: 1);
+    ArrivalSnapshot ago(int sec) => ArrivalSnapshot(
+        DateTime.now().subtract(Duration(seconds: sec)), [a('34010', 'C1', '7', 300), a('34010', 'C2', '8', 40)]);
+    ArrivalCache.put(stop, ago(100));
+    final known = knownArrivals(const MergedStop([stop]))!;
+    expect(known.list.single.first.arrTimeSec, 200); // 8번은 이미 지나갔다
+    expect(formatAge(known.age), '1분 40초 전 정보');
+    ArrivalCache.put(stop, ago(181));
+    expect(knownArrivals(const MergedStop([stop])), isNull);
+  });
 }

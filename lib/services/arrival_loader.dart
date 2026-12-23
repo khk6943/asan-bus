@@ -9,27 +9,40 @@ class RouteArrivals {
   Arrival? get second => all.length > 1 ? all[1] : null;
 }
 
-/// 최근에 받은 도착 정보를 잠깐 기억해 둔다.
-/// 정류장을 다시 열면 서버 응답을 기다리지 않고 바로 보여주고, 뒤에서 새로 받는다.
+/// 최근에 받은 도착 정보. 화면은 늘 여기에 있는 것을 보여준다.
+/// 정류장을 다시 열면 새 정보를 기다리는 동안 직전 정보가 나이와 함께 먼저 보인다.
 class ArrivalCache {
+  /// 이보다 오래된 정보는 보여주지 않는다
   static const maxAge = Duration(minutes: 3);
-  static final _data = <String, (DateTime, List<Arrival>)>{};
+  static final _data = <String, ArrivalSnapshot>{};
 
   static String _key(StopRef s) => '${s.cityCode}:${s.nodeId}';
 
-  static void put(StopRef s, List<Arrival> list) => _data[_key(s)] = (DateTime.now(), list);
+  static void put(StopRef s, ArrivalSnapshot snapshot) => _data[_key(s)] = snapshot;
 
-  /// 지난 시간만큼 남은 시간을 줄여서 돌려준다.
-  static List<Arrival>? get(StopRef s) {
+  static ArrivalSnapshot? get(StopRef s) {
     final hit = _data[_key(s)];
-    if (hit == null) return null;
-    final elapsed = DateTime.now().difference(hit.$1);
-    if (elapsed > maxAge) return null;
-    return hit.$2
-        .map((a) => a.withArrTime(a.arrTimeSec - elapsed.inSeconds))
-        .where((a) => a.arrTimeSec > -30)
-        .toList();
+    return hit == null || hit.age > maxAge ? null : hit;
   }
+}
+
+/// 통합 정류장에 대해 지금 알고 있는 도착 정보. 아는 게 없으면 null.
+/// [age]는 도시별 정보 가운데 가장 오래된 것의 나이.
+({List<RouteArrivals> list, Duration age})? knownArrivals(MergedStop stop) {
+  final known = [for (final m in stop.members) ?ArrivalCache.get(m)];
+  if (known.isEmpty) return null;
+  return (
+    list: groupArrivals(known.expand((s) => s.arrivals)),
+    age: known.map((s) => s.age).reduce((a, b) => a > b ? a : b),
+  );
+}
+
+/// `방금 받은 정보`, `42초 전 정보`, `2분 5초 전 정보`
+String formatAge(Duration age) {
+  final s = age.inSeconds;
+  if (s < 5) return '방금 받은 정보';
+  if (s < 60) return '$s초 전 정보';
+  return s % 60 == 0 ? '${s ~/ 60}분 전 정보' : '${s ~/ 60}분 ${s % 60}초 전 정보';
 }
 
 /// 같은 자리의 다른 도시 정류장 찾은 결과를 기억 (앱이 켜져 있는 동안)
@@ -64,18 +77,16 @@ List<BusRoute> waitingRoutes(Iterable<BusRoute> routes, List<RouteArrivals> arri
     });
 }
 
-/// [onStale]: 서버에 조금 지난 정보가 있으면 새 정보를 기다리는 동안 먼저 알려준다.
-Future<List<Arrival>> fetchStopArrivals(TagoClient api, StopRef s,
-    {void Function(List<Arrival>)? onStale}) async {
-  final list = await api.arrivals(s.cityCode, s.nodeId, onStale: onStale);
-  ArrivalCache.put(s, list);
-  return list;
-}
+/// 도착 정보를 받아 [ArrivalCache]에 넣는다.
+/// [onUpdate]: 서버에 있던 조금 지난 정보와 새 정보가 들어올 때마다 부른다.
+Future<void> refreshStopArrivals(TagoClient api, StopRef s, {void Function()? onUpdate}) async {
+  void keep(ArrivalSnapshot snapshot) {
+    final old = ArrivalCache.get(s);
+    if (old == null || snapshot.at.isAfter(old.at)) ArrivalCache.put(s, snapshot);
+    onUpdate?.call();
+  }
 
-/// 통합 정류장의 모든 도시 데이터에서 도착 정보를 모아 노선별로 정리한다.
-Future<List<RouteArrivals>> loadArrivals(TagoClient api, MergedStop stop) async {
-  final results = await Future.wait(stop.members.map((m) => fetchStopArrivals(api, m)));
-  return groupArrivals(results.expand((e) => e));
+  keep(await api.arrivals(s.cityCode, s.nodeId, onStale: keep));
 }
 
 /// 곧 열 것 같은 정류장(검색 결과 맨 위, 가장 가까운 곳)을 미리 받아 둔다.
@@ -84,8 +95,8 @@ void prefetchArrivals(TagoClient api, Iterable<MergedStop> stops) {
   for (final m in stops.expand((s) => s.members)) {
     if (ArrivalCache.get(m) != null || !_prefetching.add(m.nodeId)) continue;
     StopRoutesCache.load(api, m).ignore();
-    fetchStopArrivals(api, m)
-        .then((_) {}, onError: (_) {}) // 실패하면 열 때 다시 받는다
+    refreshStopArrivals(api, m)
+        .catchError((_) {}) // 실패하면 열 때 다시 받는다
         .whenComplete(() => _prefetching.remove(m.nodeId));
   }
 }

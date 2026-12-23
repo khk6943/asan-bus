@@ -27,10 +27,11 @@ class StopScreen extends StatefulWidget {
 
 class _StopScreenState extends State<StopScreen> {
   late MergedStop _stop = widget.stop;
+  /// 지금 알고 있는 도착 정보. 매초 다시 계산해서 남은 시간이 줄어들고, 너무 오래되면 사라진다.
   List<RouteArrivals>? _arrivals;
+  Duration? _age;
   Object? _error;
   bool _loading = false;
-  DateTime? _updatedAt;
   Timer? _timer;
   static const _period = 30;
   int _elapsed = 0;
@@ -44,9 +45,11 @@ class _StopScreenState extends State<StopScreen> {
     timetables.refreshIfOld(widget.api);
     _init();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_loading) return;
-      setState(() => _elapsed++);
-      if (_elapsed >= _period) _refresh();
+      setState(() {
+        _readKnown();
+        if (!_loading) _elapsed++;
+      });
+      if (!_loading && _elapsed >= _period) _refresh();
     });
   }
 
@@ -59,10 +62,6 @@ class _StopScreenState extends State<StopScreen> {
   }
 
   void _onFav() => setState(() {});
-
-  /// 도시별 정류장(멤버)마다 받은 도착 정보
-  final Map<String, List<Arrival>> _perMember = {};
-  bool _fromCache = false;
 
   /// 이 정류장에 서는 모든 노선 ("도시:노선id" → 노선)
   final Map<String, BusRoute> _routes = {};
@@ -81,25 +80,16 @@ class _StopScreenState extends State<StopScreen> {
     }
   }
 
-  String _mkey(StopRef s) => '${s.cityCode}:${s.nodeId}';
-
-  void _regroup() {
-    _arrivals = groupArrivals(_perMember.values.expand((e) => e));
+  void _readKnown() {
+    final known = knownArrivals(_stop);
+    _arrivals = known?.list;
+    _age = known?.age;
   }
 
   Future<void> _init() async {
     // 1) 최근에 받은 정보가 있으면 바로 보여준다
     _applyCounterpartFromCache();
-    for (final m in _stop.members) {
-      final cached = ArrivalCache.get(m);
-      if (cached != null) _perMember[_mkey(m)] = cached;
-    }
-    if (_perMember.isNotEmpty) {
-      setState(() {
-        _fromCache = true;
-        _regroup();
-      });
-    }
+    setState(_readKnown);
     // 2) 도착 정보 요청과 "다른 도시 같은 정류장" 찾기를 동시에
     await Future.wait([_refresh(), _findCounterpart()]);
   }
@@ -137,16 +127,13 @@ class _StopScreenState extends State<StopScreen> {
   Future<bool> _fetchMember(StopRef m) async {
     unawaited(_loadRoutes(m));
     try {
-      void show(List<Arrival> list) {
+      await refreshStopArrivals(widget.api, m, onUpdate: () {
         if (!mounted) return;
         setState(() {
-          _perMember[_mkey(m)] = list;
-          _regroup();
+          _readKnown();
           _error = null;
         });
-      }
-
-      show(await fetchStopArrivals(widget.api, m, onStale: show));
+      });
       return true;
     } catch (e) {
       if (mounted) setState(() => _error = e);
@@ -163,11 +150,7 @@ class _StopScreenState extends State<StopScreen> {
       _loading = false;
       // 하나도 못 받았으면 30초를 기다리지 않고 곧 다시 받는다
       _elapsed = ok.any((x) => x) ? 0 : _period - 5;
-      if (ok.any((x) => x)) {
-        _updatedAt = DateTime.now();
-        _fromCache = false;
-        _error = null;
-      }
+      if (ok.any((x) => x)) _error = null;
     });
   }
 
@@ -205,19 +188,27 @@ class _StopScreenState extends State<StopScreen> {
           loading: _loading,
           color: const Color(0xFF1E88E5),
         ),
-        if (_fromCache && _updatedAt == null)
-          Container(
-            width: double.infinity,
-            color: const Color(0xFFFFF8E1),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: const Text('조금 전 정보를 먼저 보여주고 있어요. 새로 불러오는 중…', style: TextStyle(fontSize: 12)),
-          ),
+        if (!_showMap && _age != null) _ageLine(_age!),
         Expanded(child: _showMap ? _map() : _body()),
       ]),
     );
   }
 
   List<BusRoute> get _waiting => waitingRoutes(_routes.values, _arrivals ?? const []);
+
+  /// 도착 정보가 언제 것인지 늘 보여준다. 1분쯤 지난 정보는 눈에 띄게.
+  Widget _ageLine(Duration age) {
+    final old = age.inSeconds >= 45;
+    return Container(
+      width: double.infinity,
+      color: old ? const Color(0xFFFFF8E1) : Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Text(
+        _loading ? '${formatAge(age)} · 새로 받는 중…' : formatAge(age),
+        style: TextStyle(fontSize: 12, color: old ? const Color(0xFF8D6E00) : Colors.grey),
+      ),
+    );
+  }
 
   int _soonCount() =>
       (_arrivals ?? const <RouteArrivals>[]).where((r) => r.first.arrTimeSec < 180).length;

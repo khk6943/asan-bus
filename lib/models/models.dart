@@ -79,6 +79,24 @@ class MergedStop {
   Map<String, dynamic> toJson() => {'members': members.map((m) => m.toJson()).toList()};
 }
 
+/// 한 번에 받은 도착 정보. [at]은 공공데이터에서 받은 때이고, 남은 시간은 그때 기준이다.
+class ArrivalSnapshot {
+  final DateTime at;
+  final List<Arrival> _arrivals;
+  const ArrivalSnapshot(this.at, this._arrivals);
+
+  Duration get age => DateTime.now().difference(at);
+
+  /// 지난 시간만큼 남은 시간을 줄이고, 이미 지나간 버스는 뺀다.
+  List<Arrival> get arrivals {
+    final passed = age.inSeconds;
+    return [
+      for (final a in _arrivals)
+        if (a.arrTimeSec - passed > -30) a.withArrTime(a.arrTimeSec - passed)
+    ];
+  }
+}
+
 /// 정류장 도착 예정 정보 한 건 (버스 한 대).
 class Arrival {
   final String cityCode;

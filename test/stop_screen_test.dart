@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:asan_bus/api/tago_client.dart';
@@ -109,6 +110,35 @@ void main() {
     }
     expect(find.textContaining('공공데이터 서버가 바빠요'), findsNothing);
     expect(find.text('240'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('새 정보를 기다리는 동안 직전 정보를 몇 초 전 것인지와 함께 보여준다', (tester) async {
+    const stop = StopRef(cityCode: '34040', nodeId: 'T10', nodeNo: '1', name: '정류장', lat: 36.8, lng: 127.1);
+    searchIndex.setForTest(const [stop], const []);
+    final fresh = Completer<void>();
+    http.Response answer(int age, bool stale, List<Object> items) =>
+        http.Response.bytes(utf8.encode(jsonEncode({'age': age, 'stale': stale, 'items': items})), 200);
+    Map<String, Object> bus(int sec) =>
+        {'routeid': 'ASB288000238', 'routeno': 240, 'routetp': '간선버스', 'arrtime': sec, 'arrprevstationcnt': 4, 'vehicletp': ''};
+    final api = TagoClient(
+      base: 'https://s.example',
+      httpClient: MockClient((req) async {
+        if (req.url.path.endsWith('stop-routes')) return answer(0, false, routes);
+        if (!req.url.queryParameters.containsKey('wait')) return answer(70, true, [bus(400)]);
+        await fresh.future;
+        return answer(0, false, [bus(700)]);
+      }),
+    );
+    await tester.pumpWidget(MaterialApp(home: StopScreen(stop: const MergedStop([stop]), api: api)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('1분 10초 전 정보 · 새로 받는 중…'), findsOneWidget);
+    expect(find.text('5분'), findsOneWidget); // 400초 - 70초
+    fresh.complete();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('방금 받은 정보'), findsOneWidget);
+    expect(find.text('11분'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }
