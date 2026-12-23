@@ -44,6 +44,12 @@ export class SharedCache {
     return this.result(await refresh, false);
   }
 
+  /** 저장된 답이 maxAge(초) 안의 것이면 준다. TAGO에는 묻지 않는다. */
+  peek(key: string, maxAge: number): string | undefined {
+    const hit = this.store.get(key);
+    return hit && (this.now() - hit.at) / 1000 <= maxAge ? hit.json : undefined;
+  }
+
   private refresh(key: string, load: () => Promise<string>): Promise<Entry> {
     let p = this.inFlight.get(key);
     if (!p) {

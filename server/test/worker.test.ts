@@ -26,6 +26,9 @@ before(async () => {
       calls.push(url);
       const item = url.pathname.endsWith('getSttnNoList')
         ? Array.from({ length: 2500 }, (_, i) => ({ nodeid: `N${i}`, nodenm: `정류장 ${i}`, gpslati: 36.7, gpslong: 127 }))
+        : url.pathname.endsWith('getRouteAcctoBusLcList') ? [{ vehicleno: '충남70자1254', nodeid: 'STOP5', nodeord: 5 }]
+        : url.pathname.endsWith('getRouteAcctoThrghSttnList') ? [3, 4, 5, 6].map((n) => ({ nodeid: `STOP${n}`, nodeord: n }))
+        : url.searchParams.get('nodeId') === 'STOP5' ? [{ routeid: 'ROUTE14', arrtime: 180, arrprevstationcnt: 2 }, { routeid: 'ROUTE20', arrtime: 900, arrprevstationcnt: 9 }]
         : [{ routeid: 'R1', routeno: 20, arrtime: 562, nodenm: '안 쓰는 값' }];
       return new Response(JSON.stringify({ response: { header: { resultCode: '00' }, body: { items: { item } } } }));
     },
@@ -47,6 +50,23 @@ test('도착 정보: 두 번째부터는 TAGO에 묻지 않는다', async () => 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].searchParams.get('serviceKey'), 'k+1');
   assert.equal(calls[0].searchParams.get('nodeId'), 'ASB1');
+});
+
+test('지나간 버스: 처음에는 바로 보여주고, 다시 물으면 위치를 보고 뺀다', async () => {
+  const routes = (r: any) => r.body.items.map((i: any) => i.routeid);
+  const n = calls.length;
+  const first = await get('/v1/arrivals?city=34010&node=STOP5');
+  assert.equal(first.body.stale, true);
+  assert.ok(first.body.age >= 3); // 다음 답보다 앞선 것이어야 앱이 다음 답을 쓴다
+  assert.deepEqual(routes(first), ['ROUTE14', 'ROUTE20']);
+  assert.equal(calls.length, n + 1);
+  const second = await get('/v1/arrivals?city=34010&node=STOP5&wait=1');
+  assert.equal(second.body.stale, false);
+  assert.deepEqual(routes(second), ['ROUTE20']);
+  assert.equal(calls.length, n + 3); // 위치와 정류장 목록 한 번씩
+  const third = await get('/v1/arrivals?city=34010&node=STOP5');
+  assert.deepEqual([third.body.stale, routes(third)], [false, ['ROUTE20']]);
+  assert.equal(calls.length, n + 3);
 });
 
 test('도시 전체 정류장 목록', async () => {
@@ -81,7 +101,7 @@ test('측정용 주소와 사용량', async () => {
     assert.equal(r.body.colo, 'ICN');
   }
   const usage = Object.values((await get('/diag/usage', h)).body);
-  assert.deepEqual(usage, [2, 1]);
+  assert.deepEqual(usage, [3, 1, 1, 1]); // 도착, 위치, 노선, 정류장
 });
 
 test('개인정보처리방침: 앱과 같은 글을 웹 페이지로 보여준다', async () => {
