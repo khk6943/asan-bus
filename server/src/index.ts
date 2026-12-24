@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { SharedCache, type Result } from './cache.ts';
 import { CITIES, KINDS, pick, type Kind } from './kinds.ts';
-import { dropPassed, markNoTime, markSince, nearRoutes, tooFast, unlistedBuses, withoutSince } from './passed.ts';
+import { type Vanished, dropPassed, markNoTime, markSince, nearRoutes, tooFast, unlistedBuses, trackVanished, withoutSince } from './passed.ts';
 import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
 import { RouteIndex } from './route-index.ts';
@@ -65,6 +65,8 @@ export class BusHub extends DurableObject<Env> {
   private urgentLoads = 0;
   /** 정류장마다 버스 위치를 묻는 중인 일 */
   private asking = new Map<string, Promise<void>>();
+  /** 노선마다 위치에서 사라진 버스. 잊어버려도 버스를 빼지 않을 뿐이라 저장하지 않는다. */
+  private vanished = new Map<string, Vanished[]>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -128,8 +130,14 @@ export class BusHub extends DurableObject<Env> {
       }).finally(() => { if (cold) this.urgentLoads--; });
       if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
       const picked = pick(items, kind.fields);
-      if (name !== 'arrivals') return JSON.stringify(picked);
       const before = this.cache.last(key);
+      if (name === 'buses') {
+        const route = `${city}:${id}`;
+        const gone = trackVanished(this.vanished.get(route) ?? [], before && { at: before.at, items: JSON.parse(before.json) }, picked, Date.now());
+        if (gone.length > 0) this.vanished.set(route, gone);
+        else this.vanished.delete(route);
+      }
+      if (name !== 'arrivals') return JSON.stringify(picked);
       return JSON.stringify(markSince(picked, before && { at: before.at, items: JSON.parse(before.json) }, Date.now()));
     });
   }
@@ -232,7 +240,7 @@ export class BusHub extends DurableObject<Env> {
     for (const k of known) {
       if (!k) continue;
       const mine = items.filter((a) => a.routeid === k.route);
-      const right = dropPassed(mine, JSON.parse(k.buses), JSON.parse(k.stops), node, at, !!saved(k.route, VERIFY_LOCATION.stale));
+      const right = dropPassed(mine, JSON.parse(k.buses), JSON.parse(k.stops), node, at, !!saved(k.route, VERIFY_LOCATION.stale), this.vanished.get(`${city}:${k.route}`));
       items = items.filter((a) => a.routeid !== k.route);
       done.push(...right);
       // 적혀 있던 버스가 다 지나갔으면 그다음 버스를 위치에서 찾는다

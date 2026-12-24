@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropPassed, markNoTime, markSince, nearRoutes, unlistedBuses, withoutSince } from '../src/passed.ts';
+import { dropPassed, markNoTime, markSince, nearRoutes, trackVanished, unlistedBuses, withoutSince } from '../src/passed.ts';
 
 const stops = Array.from({ length: 40 }, (_, i) => ({ nodeid: `S${i + 1}`, nodeord: i + 1 }));
 const bus = (nodeord: number) => ({ nodeord });
@@ -87,6 +87,25 @@ test('도착 정보에 아예 없는 노선은 오고 있는 버스를 위치로
   assert.deepEqual(found([bus(19), bus(20)]), []); // 벌써 왔을 수 있다
   assert.deepEqual(found([bus(16)], 5), []); // 오래된 위치
   assert.deepEqual(unlistedBuses(route, [bus(8)], [], 'S20', 2), []);
+});
+
+test('종점 바로 앞까지 온 것을 본 버스가 사라졌을 때만 운행을 마친 것으로 본다 (2026-12-24 종합터미널 121번)', () => {
+  const car = (vehicleno: string, nodeord: number) => ({ vehicleno, nodeord });
+  const first = { at: 1000, items: [car('A', 39), car('B', 21)] };
+  const once = trackVanished([], first, [car('B', 21)], 30_000);
+  const gone = trackVanished(once, { at: 30_000, items: [car('B', 21)] }, [car('B', 21)], 60_000);
+  assert.deepEqual(gone, [{ vehicleno: 'A', nodeord: 39, seenAt: 1000, missed: 2 }]);
+  const a = { ...arr(84, 1), since: 500 };
+  const b = { ...arr(1900, 19), since: 500 };
+  const drop = (list: object[], v = gone, node = 'S40') => dropPassed(list as ReturnType<typeof arr>[], [car('B', 21)], stops, node, 30_000, true, v).length;
+  assert.equal(drop([a, b]), 1);
+  assert.equal(drop([a, b], []), 2); // 신호가 없어서 본 적 없는 버스는 남긴다
+  assert.equal(drop([a, b], once), 2); // 한 번만 안 보였다
+  assert.equal(drop([a, b], [{ ...gone[0], nodeord: 37 }]), 2); // 종점 바로 앞까지 온 것은 못 봤다
+  assert.equal(drop([{ ...a, since: 2000 }, b]), 2); // 사라진 뒤에 새로 적힌 버스
+  assert.equal(drop([a, { ...arr(150, 2), since: 500 }, b]), 2); // 사라진 버스 수만큼만 뺀다
+  assert.deepEqual(trackVanished(gone, { at: 60_000, items: [car('B', 21)] }, [car('A', 40), car('B', 22)], 90_000), []); // 다시 보인다
+  assert.equal(trackVanished([], first, [], 30_000).length, 0); // 빈 답은 믿지 않는다
 });
 
 test('지나간 버스가 보이지 않으면 빼지 않는다', () => {
