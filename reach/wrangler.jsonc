@@ -2,5 +2,8 @@
   "name": "asan-reach-probe",
   "main": "probe.js",
   "compatibility_date": "2026-12-01",
-  "placement": { "region": "aws:ap-northeast-2" }
+  "workers_dev": true,
+  "placement": { "region": "aws:ap-northeast-2" },
+  "durable_objects": { "bindings": [{ "name": "P", "class_name": "Probe" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Probe"] }]
 }
