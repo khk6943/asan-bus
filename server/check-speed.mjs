@@ -42,3 +42,9 @@ await sleep(200_000);
 const again = await Promise.all(later.map((s) => get(`arrivals?city=${s.city}&node=${s.node}&quiet=1`)));
 show('도착 정보, 200초 뒤 다시 열 때', again);
 console.log('나이(초):', again.map((r) => r.age).join(' '));
+// 갖고 있던 정보로 준 첫 답에, 새 정보와 위치로 맞춘 답에는 없는 가까운 버스가 남아 있는지 센다
+const full = await Promise.all(later.map((s) => get(`arrivals?city=${s.city}&node=${s.node}&wait=1&quiet=1`)));
+const near = (r) => r.items.filter((a) => a.arrtime <= 420 && !a.notime).map((a) => a.routeid);
+let buses = 0;
+const left = again.flatMap((r, i) => { const now = new Set(full[i].items.map((a) => a.routeid)); buses += near(r).length; return near(r).filter((id) => !now.has(id)).map((id) => `${later[i].node} ${id}`); });
+console.log(`첫 답의 7분 안 버스 ${buses}대 가운데 맞춘 답에는 없는 버스 ${left.length}대`, left.join(' | '));
