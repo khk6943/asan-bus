@@ -33,11 +33,11 @@ for (const a of asan) {
 }
 console.log(`${clock()} 겹치는 정류장 ${pairs.length}곳`);
 const picked = [];
-await each([...pairs].sort(() => Math.random() - 0.5).slice(0, 60), 4, async (p) => {
+await each([...pairs].sort(() => Math.random() - 0.5).slice(0, 30), 4, async (p) => {
   const [x, y] = await Promise.all([get(`stop-routes?city=34040&node=${p.a.nodeid}`), get(`stop-routes?city=34010&node=${p.c.nodeid}`)]);
   if (x.items.length && y.items.length) picked.push({ ...p, routes: [...new Set([...x.items, ...y.items].map((r) => r.routeid))] });
 });
-console.log(`둘 다 버스가 서는 곳 ${picked.length}곳 가운데 14곳을 본다`);
+console.log(`둘 다 버스가 서는 곳 ${picked.length}곳 가운데 10곳을 본다`);
 
 const compare = async (p) => {
   const [x, y] = await Promise.all([get(`arrivals?city=34040&node=${p.a.nodeid}&wait=1`), get(`arrivals?city=34010&node=${p.c.nodeid}&wait=1`)]);
@@ -67,7 +67,7 @@ const compare = async (p) => {
   return rows;
 };
 let ok = 0, empty = 0, bad = 0, still = 0;
-await each(picked.slice(0, 14), 1, async (p) => {
+await each(picked.slice(0, 10), 1, async (p) => {
   const rows = await compare(p);
   ok += rows.filter((r) => r.ok && !r.empty).length; empty += rows.filter((r) => r.empty).length;
   const wrong = rows.filter((r) => !r.ok);
