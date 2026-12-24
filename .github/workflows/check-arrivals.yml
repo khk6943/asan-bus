@@ -10,6 +10,8 @@ on:
         description: 돌릴 확인 스크립트
         type: choice
         options: [check-busy.mjs, check-shared-stops.mjs, check-mismatch.mjs, check-passed.mjs, check-failures.mjs, check-arrivals.mjs, check-speed.mjs]
+      stops:
+        description: 볼 정류장 id (쉼표로 나눔, 비우면 스크립트가 정한 곳)
 
 jobs:
   check:
@@ -19,3 +21,4 @@ jobs:
       - run: node server/${{ inputs.script || 'check-shared-stops.mjs' }}
         env:
           SERVER: https://asan-bus.bus-28875285.workers.dev
+          STOPS: ${{ inputs.stops }}

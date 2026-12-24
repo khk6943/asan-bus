@@ -8,6 +8,7 @@ import type { Item } from './tago.ts';
 
 /** 이 시간(초) 안에 온다는 버스만 견준다. 더 먼 버스는 4분 사이에 지나갈 수 없다. */
 const NEAR_SEC = 420;
+const NEAR_STOPS = 5;
 /** 한 번에 위치를 물어볼 노선 수 (가까운 순) */
 const MAX_ROUTES = 12;
 /** 위치가 도착 정보보다 늦을 수 있어서, 이만큼 더 멀리 보이는 버스도 온다던 그 버스로 본다 */
@@ -19,7 +20,9 @@ const num = (v: unknown) => Number(v);
 
 /** 위치를 물어볼 노선들 (가까운 순) */
 export function nearRoutes(arrivals: Item[]): string[] {
-  const near = arrivals.filter((a) => num(a.arrtime) <= NEAR_SEC).sort((a, b) => num(a.arrtime) - num(b.arrtime));
+  // 시간을 믿을 수 없는 버스는 정류장 수로 본다. 기점에서 막 떠났을 수 있다.
+  const isNear = (a: Item) => num(a.arrtime) <= NEAR_SEC || (a.notime !== undefined && num(a.arrprevstationcnt) <= NEAR_STOPS);
+  const near = arrivals.filter(isNear).sort((a, b) => num(a.arrtime) - num(b.arrtime));
   return [...new Set(near.map((a) => String(a.routeid)))].slice(0, MAX_ROUTES);
 }
 
@@ -46,11 +49,18 @@ const ORIGIN_MIN_PACE = 40;
 /** 다 왔어야 할 때에서 이만큼(초) 지났는데 위치에도 없으면 지나간 것으로 본다. 종점 가까이에서는 지나간 버스가 위치에서 바로 사라진다. */
 const OVERDUE_SEC = 60;
 
-export const tooFast = (a: Item) => num(a.arrtime) < num(a.arrprevstationcnt) * ORIGIN_MIN_PACE;
+const tooFast = (a: Item) => num(a.arrtime) < num(a.arrprevstationcnt) * ORIGIN_MIN_PACE;
+/** 이보다 늦게 온다는 기점 버스의 시간도 믿지 않는다: 정류장마다 ORIGIN_MAX_PACE초에 여유 ORIGIN_SPARE초 */
+const ORIGIN_MAX_PACE = 120;
+const ORIGIN_SPARE = 180;
+const tooSlow = (a: Item) => num(a.arrtime) > num(a.arrprevstationcnt) * ORIGIN_MAX_PACE + ORIGIN_SPARE;
+
+/** 기점에 있는 버스라면 믿을 수 없는 시간 */
+export const oddTime = (a: Item) => tooFast(a) || tooSlow(a);
 
 /**
  * 기점에 있는 버스에는 TAGO가 거리와 상관없이 820초쯤을 준다. 25정류장 앞에서도 13분이라고 했다가 떠나면 30분으로 바뀐다
- * (2026-12-24 430번, 500번). 그런 시간에는 notime을 달아서 앱이 몇 분이라고 말하지 않게 한다.
+ * (2026-12-24 430번, 500번). 1820초를 주기도 한다. 아고오거리에서 430번이 3정류장 앞인데 30분이라고 했지만 2분 뒤 같은 노선 버스가 1정류장 앞에 있었다. 그런 시간에는 notime을 달아서 앱이 몇 분이라고 말하지 않게 한다.
  */
 export function markNoTime(arrivals: Item[], stops: Item[], node: string): Item[] {
   if (stops.length === 0) return arrivals;
@@ -58,7 +68,7 @@ export function markNoTime(arrivals: Item[], stops: Item[], node: string): Item[
   const here = stops.filter((s) => s.nodeid === node).map((s) => num(s.nodeord));
   return arrivals.map((a) => {
     const away = num(a.arrprevstationcnt);
-    const wrong = away > 0 && here.some((o) => o - away === origin) && tooFast(a);
+    const wrong = away > 0 && here.some((o) => o - away === origin) && oddTime(a);
     return wrong ? { ...a, notime: 1 } : a;
   });
 }
