@@ -40,7 +40,7 @@ await each([...pairs].sort(() => Math.random() - 0.5).slice(0, 30), 4, async (p)
 console.log(`둘 다 버스가 서는 곳 ${picked.length}곳 가운데 10곳을 본다`);
 
 const compare = async (p) => {
-  const [x, y] = await Promise.all([get(`arrivals?city=34040&node=${p.a.nodeid}&wait=1`), get(`arrivals?city=34010&node=${p.c.nodeid}&wait=1`)]);
+  const [x, y] = await Promise.all([get(`arrivals?city=34040&node=${p.a.nodeid}&quiet=1&wait=1`), get(`arrivals?city=34010&node=${p.c.nodeid}&quiet=1&wait=1`)]);
   const arrivals = [...x.items, ...y.items];
   const keys = [...new Set([...p.routes, ...arrivals.map((a) => a.routeid)].map(digits))];
   const rows = [];

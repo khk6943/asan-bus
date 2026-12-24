@@ -25,7 +25,7 @@ for (const [city, name] of [['34040', '아산'], ['34010', '천안']]) {
         const bus = buses.find((b) => stops.some((s) => s.nodeord >= b.nodeord + 4)) ?? buses[0];
         const target = stops.find((s) => s.nodeord >= bus.nodeord + 4);
         if (!target) continue;
-        const arr = await get(`arrivals?city=${city}&node=${target.nodeid}`);
+        const arr = await get(`arrivals?city=${city}&node=${target.nodeid}&quiet=1`);
         checked++;
         const hit = arr.find((a) => a.routeid === r.routeid);
         if (hit) found++;
