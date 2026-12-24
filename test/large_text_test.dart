@@ -33,7 +33,7 @@ void main() {
     final p = req.url.path;
     final items = p.endsWith('arrivals') ? arr : p.endsWith('stop-routes') ? routes : p.endsWith('/route') ? [routes.first]
       : p.endsWith('route-stops') ? [for (var i = 1; i < 30; i++) {'nodeid': 'ASB$i', 'nodenm': '아산시평생학습관 건너', 'nodeno': 1000 + i, 'gpslati': 36.8, 'gpslong': 127.0 + i / 1000, 'nodeord': i}]
-      : p.endsWith('buses') ? [{'vehicleno': '충남70자1234', 'nodeord': 3, 'gpslati': 36.8, 'gpslong': 127.0}] : <Object>[];
+      : p.endsWith('buses') ? [{'vehicleno': '충남70자1523', 'nodeord': 1, 'gpslati': 36.8, 'gpslong': 127.0}, {'vehicleno': '충남70자1234', 'nodeord': 3, 'gpslati': 36.8, 'gpslong': 127.0}] : <Object>[];
     return http.Response.bytes(utf8.encode(jsonEncode({'age': 0, 'stale': false, 'items': items})), 200);
   }));
   final broken = TagoClient(base: 'https://s.example', httpClient: MockClient((_) async => http.Response('', 502)));

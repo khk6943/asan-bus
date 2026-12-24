@@ -68,6 +68,36 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('기점에 서 있는 버스는 운행 중이 아니라 출발 대기로 보여준다', (tester) async {
+    await open(tester, buses: [bus(1)]);
+    expect(card, findsOneWidget);
+    expect(find.text('0대 운행중 · 1대 대기'), findsOneWidget);
+    expect(find.textContaining('1234'), findsOneWidget); // 목록에는 그대로 보인다
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('떠날 시각이 막 지났으면 기점 가까이에 있을 때만 출발 대기', (tester) async {
+    koreaNow = () => DateTime.utc(2026, 12, 22, 18, 57);
+    final late = find.text('출발 대기 : 18시 55분');
+    await open(tester, buses: [{...bus(1), 'gpslati': 36.701}]); // 첫 정류장 자리
+    expect(late, findsOneWidget);
+    expect(find.text('다음 출발 18시 55분'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await open(tester, buses: [{...bus(1), 'gpslati': 36.7035}]); // 떠나서 달리는 중
+    expect(late, findsNothing);
+    expect(card, findsNothing);
+    expect(find.text('1대 운행중'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('앞차가 막 떠났으면 기점의 버스는 그다음 차', (tester) async {
+    koreaNow = () => DateTime.utc(2026, 12, 22, 18, 57);
+    await open(tester, buses: [{...bus(1), 'gpslati': 36.701}, bus(4)]);
+    expect(card, findsOneWidget);
+    expect(find.text('1대 운행중 · 1대 대기'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('버스가 모두 내 정류장을 지났으면 보여준다', (tester) async {
     await open(tester, buses: [bus(5)]);
     expect(card, findsOneWidget);
