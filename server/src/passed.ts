@@ -46,10 +46,6 @@ const ORIGIN_MIN_PACE = 40;
 /** 다 왔어야 할 때에서 이만큼(초) 지났는데 위치에도 없으면 지나간 것으로 본다. 종점 가까이에서는 지나간 버스가 위치에서 바로 사라진다. */
 const OVERDUE_SEC = 60;
 
-/** 종점에서 이만큼 안의 정류장에서, 이만큼 안에 있다던 버스가 위치에 없으면 운행을 마친 것으로 본다 */
-const END_STOPS = 2;
-const END_AWAY = 3;
-
 export const tooFast = (a: Item) => num(a.arrtime) < num(a.arrprevstationcnt) * ORIGIN_MIN_PACE;
 
 /**
@@ -111,11 +107,7 @@ export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node:
   const near = byDistance.filter((a) => num(a.arrtime) <= NEAR_SEC).length;
   let kept = byDistance.slice(Math.min(passed, near, Math.max(0, byDistance.length - coming.length)));
   let unseen = kept.length - coming.length;
-  // 운행을 마친 버스는 위치 목록에서 바로 사라진다 (2026-12-24 종합터미널이 종점인 51번, 121번)
-  const last = Math.max(...stops.map((s) => num(s.nodeord)));
-  const ending = live && here.some((o) => last - o <= END_STOPS);
-  const isOver = (a: Item) => (ending && num(a.arrprevstationcnt) <= END_AWAY) || goneSec(a, at) > num(a.arrtime) + OVERDUE_SEC;
-  kept = kept.filter((a) => !(unseen > 0 && num(a.arrtime) <= NEAR_SEC && isOver(a) && unseen--));
+  kept = kept.filter((a) => !(unseen > 0 && num(a.arrtime) <= NEAR_SEC && goneSec(a, at) > num(a.arrtime) + OVERDUE_SEC && unseen--));
   if (live && unlisted && kept.length > 0 && coming.length > kept.length && coming[0] > 1) {
     // 빠진 버스는 가장 가까운 거리로 적힌 버스가 정류장마다 걸리는 시간으로 센다. 어떤 차인지는 모른다.
     kept = coming.map((n) => {

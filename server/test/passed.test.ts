@@ -89,14 +89,6 @@ test('도착 정보에 아예 없는 노선은 오고 있는 버스를 위치로
   assert.deepEqual(unlistedBuses(route, [bus(8)], [], 'S20', 2), []);
 });
 
-test('종점에서 운행을 마치고 위치에서 사라진 버스는 바로 뺀다 (2026-12-24 종합터미널 121번)', () => {
-  const list = [arr(84, 1), arr(1828, 19)];
-  assert.deepEqual(dropPassed(list, [bus(21), bus(5)], stops, 'S40', 0, true), [arr(1828, 19)]);
-  assert.deepEqual(dropPassed(list, [bus(21), bus(5)], stops, 'S40', 0, false), list); // 오래된 위치
-  assert.deepEqual(dropPassed(list, [bus(39), bus(21)], stops, 'S40', 0, true), list); // 아직 오고 있다
-  assert.deepEqual(dropPassed([arr(84, 1), arr(900, 9)], [bus(11)], stops, 'S20', 0, true), [arr(84, 1), arr(900, 9)]); // 종점이 아니다
-});
-
 test('지나간 버스가 보이지 않으면 빼지 않는다', () => {
   assert.deepEqual(dropPassed([arr(100, 1)], [], stops, 'S20'), [arr(100, 1)]);
   assert.deepEqual(dropPassed([arr(100, 1)], [bus(38), bus(2)], stops, 'S20'), [arr(100, 1)]);
