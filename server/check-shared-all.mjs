@@ -46,6 +46,27 @@ for (const p of odd) console.log(`  ${p.a.nodenm} ${p.a.nodeid} ${p.a.nodeno ?? 
 console.log(`id 숫자가 같은데 못 묶은 곳 ${missed.length}: `);
 for (const a of missed) { const c = cBy.get(digits(a.nodeid)); console.log(`  ${a.nodenm} / ${c.nodenm} ${a.nodeid} ${a.nodeno ?? ''}/${c.nodeno ?? ''} ${Math.round(meters(a, c))}m 짝 ${mate.get(a.nodeid) ?? '없음'} / ${mate.get(c.nodeid) ?? '없음'}`); }
 
+// id 숫자가 다른 짝은 길 건너편일 수 있다. 그 정류장에서 버스가 어느 쪽으로 가는지(북쪽이 0도) 견준다.
+if (!process.env.STOPS) {
+  const heading = async (stop) => {
+    const city = cityOf(stop.nodeid), out = [];
+    for (const r of (await get(`stop-routes?city=${city}&node=${stop.nodeid}`)).items.slice(0, 5)) {
+      const l = (await get(`route-stops?city=${city}&route=${r.routeid}`)).items.sort((m, n) => m.nodeord - n.nodeord);
+      const i = l.findIndex((s) => s.nodeid === stop.nodeid);
+      if (i < 0) continue;
+      const u = l[Math.max(0, i - 1)], v = l[Math.min(l.length - 1, i + 1)];
+      out.push(`${r.routeno}:${Math.round((Math.atan2((v.gpslong - u.gpslong) * 0.8, v.gpslati - u.gpslati) * 180 / Math.PI + 360) % 360)}`);
+    }
+    return out.join(' ') || '노선 없음';
+  };
+  console.log('\n가는 방향');
+  await each(odd, 3, async (p) => {
+    const [h, k] = await Promise.all([heading(p.a), heading(p.c)]).catch((e) => [e.message, '']);
+    const others = cheonan.filter((c) => c !== p.c && meters(p.a, c) < 60).map((c) => `${c.nodenm} ${c.nodeid} ${Math.round(meters(p.a, c))}m`);
+    console.log(`  ${p.a.nodenm} ${p.a.nodeid} [${h}] / ${p.c.nodenm} ${p.c.nodeid} [${k}] 근처 천안 정류장: ${others.join(', ') || '없음'}`);
+  });
+}
+
 // 가까운 정류장끼리 이어서 보면 같은 노선의 위치를 다시 쓸 수 있다
 pairs.sort((p, q) => Math.floor(p.a.gpslong * 100) - Math.floor(q.a.gpslong * 100) || p.a.gpslati - q.a.gpslati);
 if (process.env.STOPS) {
