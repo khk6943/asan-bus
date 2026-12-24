@@ -60,7 +60,7 @@ export const oddTime = (a: Item) => tooFast(a) || tooSlow(a);
 
 /**
  * 기점에 있는 버스에는 TAGO가 거리와 상관없이 820초쯤을 준다. 25정류장 앞에서도 13분이라고 했다가 떠나면 30분으로 바뀐다
- * (2026-12-24 430번, 500번). 1820초를 주기도 한다. 온양온천역 430번은 1정류장 앞에서 30분이라고 했지만 2분 안에 떠났다. 그런 시간에는 notime을 달아서 앱이 몇 분이라고 말하지 않게 한다.
+ * (2026-12-24 430번, 500번). 1820초를 주기도 한다. 아고오거리에서 430번이 3정류장 앞인데 30분이라고 했지만 2분 뒤 같은 노선 버스가 1정류장 앞에 있었다. 그런 시간에는 notime을 달아서 앱이 몇 분이라고 말하지 않게 한다.
  */
 export function markNoTime(arrivals: Item[], stops: Item[], node: string): Item[] {
   if (stops.length === 0) return arrivals;
