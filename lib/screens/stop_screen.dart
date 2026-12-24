@@ -355,15 +355,19 @@ class _StopScreenState extends State<StopScreen> {
         if (sharedRouteId(o.routeId) == sharedRouteId(r.routeId)) o.cityCode
     };
     final known = _knownCities.containsAll(cities);
-    final next = known ? table?.next(now, timetables.holidays) : null;
+    // 시간표는 폰에 있으므로 도착 정보를 기다리지 않고 먼저 보여준다
+    final next = table?.next(now, timetables.holidays);
     final left = table?.justLeft(now, timetables.holidays);
+    final checking = cities.any((c) => _failedCities.contains(c) && !_knownCities.contains(c))
+        ? '도착 정보를 받지 못했어요'
+        : '도착 정보 확인 중…';
     final status = next != null
-        ? '${next.label} 출발 대기'
+        ? known
+            ? '${next.label} 출발 대기'
+            : '다음 출발 ${next.label}'
         : known
             ? '지금 오는 버스 없음'
-            : cities.any((c) => _failedCities.contains(c) && !_knownCities.contains(c))
-                ? '도착 정보를 받지 못했어요'
-                : '도착 정보 확인 중…';
+            : checking;
     return ListTile(
       leading: RouteNoBadge(r.routeNo, r.routeType),
       title: Text(status,
@@ -371,6 +375,7 @@ class _StopScreenState extends State<StopScreen> {
               ? const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF1565C0))
               : const TextStyle(fontSize: 15, color: Colors.black54)),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (next != null && !known) Text(checking, style: const TextStyle(fontSize: 13, color: Colors.black87)),
         _direction(r),
         Row(children: [
           CityChip(cityName(r.cityCode)),
