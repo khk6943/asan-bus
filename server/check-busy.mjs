@@ -49,6 +49,12 @@ for (const node of stops) {
       if (twisted) total.order++;
       lines.push(`  ${bad ? 'X' : 'o'} ${routes.indexOf(id) + 1}번째 ${mine[0].routeno} ${id} 정류장 [${mine.map((a) => `${a.arrtime}초/${a.arrprevstationcnt}전${a.notime ? '?' : ''}`).join(' ')}] 버스 [${real}] 순번 ${here}/${Math.max(...rs.items.map((x) => x.nodeord))} 전체 ${buses.items.map((b) => `${String(b.vehicleno).slice(-4)}@${b.nodeord}`).join(' ')}${twisted ? ' 먼 버스가 더 빨리 온다고 함' : ''}`);
     }
+    // 정류장 수에 비해 너무 오래 걸린다는 버스. 어디에 있는 버스인지 함께 본다.
+    for (const a of then.items.filter((a) => !a.notime && a.arrtime > 600 && a.arrtime > 240 * a.arrprevstationcnt)) {
+      const [b, rs] = await Promise.all([get(`buses?city=${city}&route=${a.routeid}&wait=1`), get(`route-stops?city=${city}&route=${a.routeid}`)]);
+      const ords = rs.items.map((x) => x.nodeord);
+      lines.push(`  느린 버스: ${a.routeno} ${a.routeid} ${a.arrtime}초/${a.arrprevstationcnt}전, 처음 답 ${first.items.filter((x) => x.routeid === a.routeid).map((x) => `${x.arrtime}초/${x.arrprevstationcnt}전`)}, 순번 ${rs.items.filter((x) => x.nodeid === node).map((x) => x.nodeord)} (${Math.min(...ords)}~${Math.max(...ords)}), 버스 ${b.items.map((x) => `${String(x.vehicleno).slice(-4)}@${x.nodeord}`).join(' ')}`);
+    }
     const mixed = Object.values(Object.groupBy(then.items, (a) => a.routeid)).filter((l) => l.length > 1 && [...l].sort((a, b) => a.arrprevstationcnt - b.arrprevstationcnt).some((a, i, s) => i && !a.notime && !s[i - 1].notime && a.arrtime < s[i - 1].arrtime));
     if (mixed.length) lines.push(`  시간 순서가 뒤바뀐 노선: ${mixed.map((l) => `${l[0].routeno} ${l.map((a) => `${a.arrtime}초/${a.arrprevstationcnt}전`).join(' ')}`).join(' | ')}`);
     lines.push(`  먼 버스: ${then.items.filter((a) => !routes.includes(a.routeid)).map((a) => `${a.routeno} ${a.arrtime}초/${a.arrprevstationcnt}전${a.notime ? '?' : ''}`).join(', ')}`);
