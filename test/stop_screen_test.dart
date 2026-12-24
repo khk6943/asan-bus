@@ -68,9 +68,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('도착 정보가 늦어도 시간표의 다음 출발을 먼저 보여준다', (tester) async {
+  testWidgets('도착 정보를 받기 전에는 출발 대기라고 하지 않고 다음 출발만 작게 알려준다', (tester) async {
     timetables.setForTest(const [
-      Timetable(routeId: 'ASB288000238', start: '성환터미널', checked: '2026-12-22', times: ['08:40', '10:40']),
+      Timetable(routeId: 'ASB288000238', start: '성환터미널', checked: '2026-12-22', times: ['08:50', '10:40']),
     ]);
     koreaNow = () => DateTime.utc(2026, 12, 24, 9, 45);
     const stop = StopRef(cityCode: '34040', nodeId: 'T13', nodeNo: '1', name: '정류장', lat: 36.8, lng: 127.1);
@@ -87,8 +87,14 @@ void main() {
     );
     await tester.pumpWidget(MaterialApp(home: StopScreen(stop: const MergedStop([stop]), api: api)));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('다음 출발 10시 40분'), findsOneWidget);
-    expect(find.text('도착 정보 확인 중…'), findsNWidgets(2)); // 240번 아래줄, 시간표가 없는 220번
+    expect(find.text('다음 출발 10시 40분 · 앞차 08:50 출발 · 12월 22일 기준 시간표'), findsOneWidget);
+    expect(find.text('도착 정보 확인 중…'), findsNWidgets(2)); // 240번, 시간표가 없는 220번
+    expect(find.textContaining('출발 대기'), findsNothing);
+    // 첫차 전이면 달리는 버스가 있을 수 없으니 바로 알려준다
+    koreaNow = () => DateTime.utc(2026, 12, 24, 6, 0);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('08시 50분 출발 대기'), findsOneWidget);
+    koreaNow = () => DateTime.utc(2026, 12, 24, 9, 45);
     arrived.complete();
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 100));

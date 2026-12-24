@@ -282,6 +282,15 @@ class Timetable {
     return times.where((t) => min(t) < at && at - min(t) <= 60 && _runs(t, now, holidays)).lastOrNull;
   }
 
+  /// 기점을 떠난 버스가 아직 달리고 있을 수 있는 시간(분). 서버의 MAX_TRIP_MIN과 같다.
+  static const maxTripMin = 150;
+
+  /// 시간표로 보아 지금 달리는 버스가 있을 만한지. 쉬는 날인지는 따지지 않고 넉넉하게 본다.
+  bool mayBeRunning(DateTime now) => times.any((t) {
+        final left = int.parse(t.substring(0, 2)) * 60 + int.parse(t.substring(3));
+        return (now.hour * 60 + now.minute - left) % 1440 <= maxTripMin;
+      });
+
   static String _hm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 }
