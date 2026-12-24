@@ -9,7 +9,7 @@ on:
       script:
         description: 돌릴 확인 스크립트
         type: choice
-        options: [check-shared-stops.mjs, check-mismatch.mjs, check-passed.mjs, check-failures.mjs, check-arrivals.mjs, check-speed.mjs]
+        options: [check-busy.mjs, check-shared-stops.mjs, check-mismatch.mjs, check-passed.mjs, check-failures.mjs, check-arrivals.mjs, check-speed.mjs]
 
 jobs:
   check:
