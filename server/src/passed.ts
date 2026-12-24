@@ -129,3 +129,19 @@ export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node:
     return { ...rest, arrprevstationcnt: Math.min(said, coming[i]), arrtime: Math.round(time > 0 ? Math.min(time, arrtime) : arrtime) };
   });
 }
+
+/**
+ * 도착 정보에 아예 없는 노선에서, 위치로 보아 이 정류장으로 오고 있는 버스 (2026-12-24 온양터미널 621번).
+ * 언제 올지는 모르므로 notime을 단다. arrtime은 notime을 모르는 옛날 앱이 "곧 도착"이라고 하지 않게 하는 어림값이다.
+ */
+export function unlistedBuses(route: Item, buses: Item[], stops: Item[], node: string, minAway: number): Item[] {
+  const here = stops.filter((s) => s.nodeid === node).map((s) => num(s.nodeord));
+  const origin = Math.min(...stops.map((s) => num(s.nodeord)));
+  return buses
+    .filter((b) => num(b.nodeord) > origin) // 기점에 서 있는 버스는 "출발 대기"로 보여준다
+    .map((b) => Math.min(...here.map((o) => o - num(b.nodeord)).filter((n) => n > 0)))
+    .filter((n) => n >= minAway && n < Infinity)
+    .sort((a, b) => a - b)
+    .slice(0, 2)
+    .map((n) => ({ routeid: route.routeid, routeno: route.routeno, routetp: route.routetp, arrtime: n * 80, arrprevstationcnt: n, notime: 1 }));
+}

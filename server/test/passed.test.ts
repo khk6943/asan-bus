@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropPassed, markNoTime, markSince, nearRoutes, withoutSince } from '../src/passed.ts';
+import { dropPassed, markNoTime, markSince, nearRoutes, unlistedBuses, withoutSince } from '../src/passed.ts';
 
 const stops = Array.from({ length: 40 }, (_, i) => ({ nodeid: `S${i + 1}`, nodeord: i + 1 }));
 const bus = (nodeord: number) => ({ nodeord });
@@ -77,6 +77,16 @@ test('도착 정보에 아직 없는 버스도 1분 안의 위치에 보이면 �
   assert.deepEqual(dropPassed(list, [bus(18), bus(14)], stops, 'S20', 0, false), list); // 오래된 위치
   assert.deepEqual(dropPassed(list, [bus(19), bus(14)], stops, 'S20', 0, true), list); // 벌써 왔을 수 있다
   assert.deepEqual(dropPassed(list, [bus(1), bus(3)], stops, 'S7', 0, true), list); // 기점에 서 있다
+});
+
+test('도착 정보에 아예 없는 노선은 오고 있는 버스를 위치로 찾는다 (2026-12-24 온양터미널 621번)', () => {
+  const route = { routeid: 'R', routeno: 621, routetp: '간선버스', startnodenm: 'x' };
+  const found = (buses: { nodeord: number }[], min = 2) => unlistedBuses(route, buses, stops, 'S20', min).map((a) => [a.arrprevstationcnt, a.notime]);
+  assert.deepEqual(found([bus(8), bus(25)]), [[12, 1]]);
+  assert.deepEqual(found([bus(1)]), []); // 기점에 서 있다
+  assert.deepEqual(found([bus(19), bus(20)]), []); // 벌써 왔을 수 있다
+  assert.deepEqual(found([bus(16)], 5), []); // 오래된 위치
+  assert.deepEqual(unlistedBuses(route, [bus(8)], [], 'S20', 2), []);
 });
 
 test('지나간 버스가 보이지 않으면 빼지 않는다', () => {

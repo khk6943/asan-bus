@@ -1,10 +1,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import { SharedCache, type Result } from './cache.ts';
 import { CITIES, KINDS, pick, type Kind } from './kinds.ts';
-import { dropPassed, markNoTime, markSince, nearRoutes, tooFast, withoutSince } from './passed.ts';
+import { dropPassed, markNoTime, markSince, nearRoutes, tooFast, unlistedBuses, withoutSince } from './passed.ts';
 import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
-import { HOLIDAYS, TIMETABLES } from './timetables.ts';
+import { HOLIDAYS, TIMETABLES, mayBeRunning } from './timetables.ts';
 
 interface Env {
   BUS: DurableObjectNamespace<BusHub>;
@@ -26,6 +26,8 @@ const FAR_BUDGET = 4000;
 /** 정류장 하나에 답하면서 위치를 물을 먼 노선 수, 동시에 묻는 수 (한꺼번에 많이 물으면 TAGO가 거절한다) */
 const MAX_FAR_ROUTES = 12;
 const AT_ONCE = 4;
+/** 도착 정보에 없는 노선의 버스를 위치에서 찾는 것은 하루 사용량이 이만큼일 때까지 */
+const UNLISTED_BUDGET = 3000;
 /** 버스 위치를 이만큼만 기다린다. 늦으면 도착 정보를 그대로 준다. */
 const VERIFY_WAIT_MS = 5000;
 /** 한 IP가 1분에 물을 수 있는 횟수. 통신사는 여러 폰이 IP를 같이 쓰므로 넉넉하게. */
@@ -119,9 +121,14 @@ export class BusHub extends DurableObject<Env> {
     const byTime = [...items].sort((a, b) => Number(a.arrtime) - Number(b.arrtime)).map((a) => String(a.routeid));
     const others = [...new Set(byTime)].filter((route) => !routes.includes(route));
     const far = canAsk && this.used('location') < FAR_BUDGET ? others.slice(0, MAX_FAR_ROUTES) : [];
+    // 도착 정보에 없는 노선도 버스가 오고 있을 수 있다. 요즘 떠난 버스가 있을 만한 노선만 본다.
+    const listed = new Set(items.map((a) => a.routeid));
+    const here: Item[] = JSON.parse(this.cache.peek(`stop-routes:${city}:${node}`, KINDS['stop-routes'].stale) ?? '[]');
+    const missing = here.filter((h) => !listed.has(h.routeid) && mayBeRunning(String(h.routeid), koreanMinute()));
     const queue = [
       ...(canAsk ? routes.map((route) => ({ route, age: VERIFY_LOCATION })) : []),
       ...far.map((route) => ({ route, age: FAR_LOCATION })),
+      ...(canAsk && this.used('location') < UNLISTED_BUDGET ? missing.map((m) => ({ route: String(m.routeid), age: FAR_LOCATION })) : []),
     ];
     if (wait) {
       const ask = async () => {
@@ -147,6 +154,17 @@ export class BusHub extends DurableObject<Env> {
       const right = dropPassed(mine, JSON.parse(k.buses), JSON.parse(k.stops), node, at, !!saved(k.route, VERIFY_LOCATION.stale));
       items = items.filter((a) => a.routeid !== k.route);
       done.push(...right);
+      // 적혀 있던 버스가 다 지나갔으면 그다음 버스를 위치에서 찾는다
+      if (right.length === 0 && mine.length > 0 && saved(k.route, VERIFY_LOCATION.stale)) {
+        done.push(...unlistedBuses(mine[0], JSON.parse(k.buses), JSON.parse(k.stops), node, 2));
+      }
+    }
+    for (const m of missing) {
+      const route = String(m.routeid);
+      const fresh = saved(route, VERIFY_LOCATION.stale);
+      const k = fresh ?? saved(route, FAR_LOCATION.stale);
+      // 오래된 위치에서 가까웠던 버스는 벌써 지나갔을 수 있다
+      if (k) done.push(...unlistedBuses(m, JSON.parse(k.buses), JSON.parse(k.stops), node, fresh ? 2 : 5));
     }
     items = [...items.map((a) => withoutSince(a, at)), ...done];
     // 앱은 더 나중에 받은 답만 쓴다. 곧 올 맞춘 답이 반올림 때문에 밀리지 않게 3초 앞선 것으로 답한다.
@@ -204,6 +222,9 @@ export class BusHub extends DurableObject<Env> {
 
 /** 한국 날짜 (TAGO 한도는 한국 날짜로 바뀐다고 본다) */
 const koreanDay = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+
+/** 한국 시각으로 자정부터 몇 분 */
+const koreanMinute = () => Math.floor((Date.now() + 9 * 3600_000) / 60000) % 1440;
 
 /** TAGO에 딱 한 번 묻고 걸린 시간을 잰다. 어느 위치에서 실행됐는지도 알려준다. */
 async function probeTago(env: Env, city: string, node: string) {

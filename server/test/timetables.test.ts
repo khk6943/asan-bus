@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { HOLIDAYS, TIMETABLES } from '../src/timetables.ts';
+import { HOLIDAYS, TIMETABLES, mayBeRunning } from '../src/timetables.ts';
 
 const asan = (id: string) => TIMETABLES['34040'].find((t) => t.routeid === `ASB${id}`)!;
 
@@ -15,6 +15,15 @@ test('시간표: 시각 형식이 맞고 이른 순이며, 노선이 겹치지 �
       assert.deepEqual(t.times, [...new Set(t.times)].sort(), t.routeid);
     }
   }
+});
+
+test('요즘 떠난 버스가 있을 만한 노선만 고른다', () => {
+  const at = (h: number, m = 0) => h * 60 + m;
+  assert.equal(mayBeRunning('ASB288000331', at(8, 30)), true); // 3번은 07:50 한 번
+  assert.equal(mayBeRunning('ASB288000331', at(12)), false);
+  assert.equal(mayBeRunning('ASB288000331', at(7, 40)), false);
+  assert.equal(mayBeRunning('ASB288001033', at(0, 30)), true); // 심야1 23:35
+  assert.equal(mayBeRunning('ASB999999999', at(12)), true); // 시간표가 없다
 });
 
 test('평일만, 방학에도 쉬는 시각 표시', () => {

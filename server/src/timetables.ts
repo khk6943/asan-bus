@@ -639,3 +639,14 @@ const CHEONAN = [
 ];
 
 export const TIMETABLES: Record<string, Timetable[]> = { '34040': ASAN, '34010': CHEONAN };
+
+/** 기점에서 떠난 버스가 아직 길에 있을 수 있는 시간 (분) */
+const MAX_TRIP_MIN = 150;
+const digits = (id: string) => id.replace(/^[A-Z]+/, '');
+const TIMES = new Map(Object.values(TIMETABLES).flat().map((t) => [digits(t.routeid), t.times]));
+
+/** 시간표로 보아 지금 달리는 버스가 있을 만한지. 시간표가 없으면 그렇다고 본다. minute: 한국 시각으로 자정부터 몇 분 */
+export function mayBeRunning(routeid: string, minute: number): boolean {
+  const times = TIMES.get(digits(routeid));
+  return !times || times.some((t) => (minute - (Number(t.slice(0, 2)) * 60 + Number(t.slice(3))) + 1440) % 1440 <= MAX_TRIP_MIN);
+}
