@@ -26,9 +26,9 @@ jobs:
         run: |
           id=$(curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" https://api.cloudflare.com/client/v4/accounts | jq -r '.result[0].id // empty')
           echo "::add-mask::$id"; export CLOUDFLARE_ACCOUNT_ID=$id
-          npx --yes wrangler@4 dev --remote --port 8787 > dev.log 2>&1 &
+          npm i -g wrangler@4 >/dev/null 2>&1; wrangler dev --remote --port 8787 > dev.log 2>&1 &
           p=$!
-          for i in $(seq 40); do curl -s -m 2 -o /dev/null localhost:8787/favicon.ico; grep -q "Ready on" dev.log && break; sleep 2; done
-          curl -sS -m 90 localhost:8787/ | jq . || true
+          for i in $(seq 40); do curl -s -m 2 -o /dev/null localhost:8787/favicon.ico || true; grep -q "Ready on" dev.log && break; sleep 2; done
+          curl -sS -m 90 localhost:8787/ || true
           kill $p || true
           tail -30 dev.log
