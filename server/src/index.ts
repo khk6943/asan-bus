@@ -19,17 +19,17 @@ const DAILY_BUDGET = 9500;
 /** 이만큼 쓴 뒤에는 다시 묻기·겹쳐 묻기를 멈춘다. 공공데이터 서버가 오래 아픈 날에도 저녁까지 한 번씩은 물을 수 있게 남긴다. */
 const RETRY_BUDGET = 7000;
 /** 지나간 버스를 가려내려고 버스 위치를 묻는 것은 이만큼까지만. 노선 화면이 쓸 몫을 남긴다. */
-const VERIFY_BUDGET = 7000;
+const VERIFY_BUDGET = 8500;
 /** 지나간 버스를 가려낼 때 쓰는 위치는 노선 화면보다 조금 더 오래된 것도 괜찮다 */
 const VERIFY_LOCATION = { fresh: 25, stale: 60 };
 /** 7분보다 멀리 있는 버스의 노선은 위치를 덜 자주 묻고, 하루 사용량이 이만큼이면 멈춘다 */
 const FAR_LOCATION = { fresh: 90, stale: 180 };
-const FAR_BUDGET = 6000;
+const FAR_BUDGET = 7500;
 /** 정류장 하나에 답하면서 위치를 물을 먼 노선 수, 동시에 묻는 수 (한꺼번에 많이 물으면 TAGO가 거절한다) */
 const MAX_FAR_ROUTES = 12;
 const AT_ONCE = 4;
 /** 도착 정보에 없는 노선의 버스를 위치에서 찾는 것은 하루 사용량이 이만큼일 때까지 */
-const UNLISTED_BUDGET = 5000;
+const UNLISTED_BUDGET = 6500;
 /** 버스 위치를 이만큼만 기다린다. 늦으면 도착 정보를 그대로 준다. */
 const VERIFY_WAIT_MS = 5000;
 /** 갖고 있던 도착 정보는 이미 지나간 버스를 담고 있기 쉽다. 가까운 버스의 위치를 이만큼은 기다려 맞춘 뒤 보여준다. */
