@@ -108,6 +108,13 @@ test('종점 바로 앞까지 온 것을 본 버스가 사라졌을 때만 운�
   assert.equal(trackVanished([], first, [], 30_000).length, 0); // 빈 답은 믿지 않는다
 });
 
+test('적힌 시간은 멀어도 위치로 보아 가까워진 노선은 가까운 노선으로 묻는다 (2026-12-24 6번: 574초/8전, 버스는 5전)', () => {
+  const list = [{ ...arr(574, 8), since: 0 }];
+  assert.deepEqual(nearRoutes(list), []);
+  assert.deepEqual(nearRoutes(dropPassed(list, [bus(35)], stops, 'S40', 100_000)), ['R']);
+  assert.deepEqual(nearRoutes([{ ...arr(426, 5), since: 0 }].map((a) => withoutSince(a, 104_000))), ['R']); // 11번
+});
+
 test('지나간 버스가 보이지 않으면 빼지 않는다', () => {
   assert.deepEqual(dropPassed([arr(100, 1)], [], stops, 'S20'), [arr(100, 1)]);
   assert.deepEqual(dropPassed([arr(100, 1)], [bus(38), bus(2)], stops, 'S20'), [arr(100, 1)]);

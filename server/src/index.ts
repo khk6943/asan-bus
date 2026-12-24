@@ -218,7 +218,11 @@ export class BusHub extends DurableObject<Env> {
     const saved = (route: string, busAge: number) => this.savedBuses(city, route, busAge);
     if (wait) {
       // 늦으면 받은 것만으로 답하고, 나머지는 뒤에서 받아 다음 답에 쓴다
-      const all = (this.asking.get(`${city}:${node}`) ?? Promise.resolve()).then(() => this.askLocations(queue, city, node, apiKey));
+      // 가까운 노선은 앞서 묻던 먼 노선들이 끝나기를 기다리지 않는다
+      const all = Promise.all([
+        this.locateAll(queue.filter((q) => q.age === VERIFY_LOCATION), city, apiKey),
+        (this.asking.get(`${city}:${node}`) ?? Promise.resolve()).then(() => this.askLocations(queue, city, node, apiKey)),
+      ]);
       this.ctx.waitUntil(all);
       await Promise.race([all, new Promise((done) => setTimeout(done, VERIFY_WAIT_MS))]);
     } else {
@@ -269,7 +273,14 @@ export class BusHub extends DurableObject<Env> {
 
   /** 도착 정보를 맞추려고 버스 위치를 물어볼 노선들 (급한 순) */
   private toVerify(items: Item[], city: string, node: string) {
-    const routes = nearRoutes(items);
+    // TAGO가 같은 답을 되풀이하는 동안에도 버스는 가까워진다. 적힌 시간만 보면 이미 가까운 버스를 멀다고 잘못 안다
+    // (2026-12-24 6번: 574초/8전이라고 적혀 있었지만 3정류장 앞).
+    const soon = [...new Set(items.map((a) => String(a.routeid)))].flatMap((route) => {
+      const mine = items.filter((a) => a.routeid === route);
+      const k = this.savedBuses(city, route, KINDS.arrivals.stale);
+      return k ? dropPassed(mine, JSON.parse(k.buses), JSON.parse(k.stops), node, Date.now()) : mine.map((a) => withoutSince(a, Date.now()));
+    });
+    const routes = nearRoutes([...items, ...soon]);
     const canAsk = this.used('location') < VERIFY_BUDGET && this.used('route') < VERIFY_BUDGET;
     // 먼 버스도 정류장 수가 몇 분씩 늦어서 노선 화면과 달라 보인다. 가까운 노선 다음에 덜 자주 묻는다.
     const byTime = [...items].sort((a, b) => Number(a.arrtime) - Number(b.arrtime)).map((a) => String(a.routeid));
@@ -300,15 +311,17 @@ export class BusHub extends DurableObject<Env> {
     const key = `${city}:${node}`;
     const running = this.asking.get(key);
     if (running) return running;
-    const left = [...queue];
-    const ask = async () => {
-      for (let q = left.shift(); q; q = left.shift()) {
-        await this.locate(q, city, apiKey);
-      }
-    };
-    const all = Promise.all(Array.from({ length: AT_ONCE }, ask)).then(() => { this.asking.delete(key); });
+    const all = this.locateAll(queue, city, apiKey).then(() => { this.asking.delete(key); });
     this.asking.set(key, all);
     return all;
+  }
+
+  /** 앞에서부터 몇 개씩 묻는다 */
+  private async locateAll(queue: Verify[], city: string, apiKey: string): Promise<void> {
+    const left = [...queue];
+    await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+      for (let q = left.shift(); q; q = left.shift()) await this.locate(q, city, apiKey);
+    }));
   }
 
   private count(what: string): void {
