@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { SharedCache, type Result } from './cache.ts';
 import { CITIES, KINDS, pick, type Kind } from './kinds.ts';
-import { type Vanished, dropPassed, markNoTime, markSince, nearRoutes, tooFast, unlistedBuses, trackVanished, withoutSince } from './passed.ts';
+import { type Vanished, dropPassed, markNoTime, markSince, nearRoutes, oddTime, unlistedBuses, trackVanished, withoutSince } from './passed.ts';
 import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
 import { RouteIndex } from './route-index.ts';
@@ -205,7 +205,7 @@ export class BusHub extends DurableObject<Env> {
   private async withoutPassed(r: Result, city: string, node: string, wait: boolean, apiKey: string): Promise<Result> {
     let items: Item[] = JSON.parse(r.json);
     const at = Date.now() - r.age * 1000;
-    for (const route of new Set(items.filter(tooFast).map((a) => String(a.routeid)))) {
+    for (const route of new Set(items.filter(oddTime).map((a) => String(a.routeid)))) {
       const key = `route-stops:${city}:${route}`;
       const stops = this.cache.peek(key, KINDS['route-stops'].stale);
       if (stops) items = [...items.filter((a) => a.routeid !== route), ...markNoTime(items.filter((a) => a.routeid === route), JSON.parse(stops), node)];
