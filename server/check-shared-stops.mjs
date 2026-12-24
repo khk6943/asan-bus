@@ -67,7 +67,7 @@ const compare = async (p) => {
   return rows;
 };
 let ok = 0, empty = 0, bad = 0, still = 0;
-await each(picked.slice(0, 14), 2, async (p) => {
+await each(picked.slice(0, 14), 1, async (p) => {
   const rows = await compare(p);
   ok += rows.filter((r) => r.ok && !r.empty).length; empty += rows.filter((r) => r.empty).length;
   const wrong = rows.filter((r) => !r.ok);

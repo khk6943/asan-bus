@@ -76,9 +76,10 @@ export function withoutSince(item: Item, at: number): Item {
 
 /**
  * 한 노선의 도착 정보를 버스 위치에 맞춘다.
+ * live: 위치가 1분 안의 것이면 true. 도착 정보에 아직 없는 버스도 위치에 보이면 넣는다.
  * 위치에서 이 정류장에 왔거나 지나간 버스가 보일 때만 뺀다. 위치를 보내지 않는 버스는 그대로 둔다.
  */
-export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node: string, at = 0): Item[] {
+export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node: string, at = 0, live = false): Item[] {
   const plain = (list: Item[]) => list.map((a) => withoutSince(a, at));
   // 한 노선이 같은 정류장에 두 번 서기도 한다
   const here = stops.filter((s) => s.nodeid === node).map((s) => num(s.nodeord));
@@ -86,13 +87,18 @@ export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node:
   if (here.length === 0 || byDistance.length === 0) return plain(arrivals);
 
   const farthest = num(byDistance.at(-1)!.arrprevstationcnt);
+  const origin = Math.min(...stops.map((s) => num(s.nodeord)));
   const coming: number[] = [];
+  let unlisted = true; // 기점에 서 있는 버스가 섞이면 떠날지 알 수 없다
   let passed = 0;
   for (const b of buses) {
     const left = here.map((o) => o - num(b.nodeord));
     const ahead = left.filter((n) => n > 0);
     const next = ahead.length ? Math.min(...ahead) : Infinity;
-    if (next <= farthest + LAG_STOPS) coming.push(next);
+    if (next <= farthest + LAG_STOPS) {
+      coming.push(next);
+      if (num(b.nodeord) <= origin) unlisted = false;
+    }
     else if (left.some((n) => n <= 0 && n >= -PASSED_STOPS)) passed++;
   }
   coming.sort((a, b) => a - b);
@@ -102,6 +108,15 @@ export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node:
   let kept = byDistance.slice(Math.min(passed, near, Math.max(0, byDistance.length - coming.length)));
   let unseen = kept.length - coming.length;
   kept = kept.filter((a) => !(unseen > 0 && num(a.arrtime) <= NEAR_SEC && goneSec(a, at) > num(a.arrtime) + OVERDUE_SEC && unseen--));
+  if (live && unlisted && kept.length > 0 && coming.length > kept.length && coming[0] > 1) {
+    // 빠진 버스는 가장 가까운 거리로 적힌 버스가 정류장마다 걸리는 시간으로 센다. 어떤 차인지는 모른다.
+    kept = coming.map((n) => {
+      const like = kept.reduce((x, y) => (Math.abs(num(y.arrprevstationcnt) - n) < Math.abs(num(x.arrprevstationcnt) - n) ? y : x));
+      if (num(like.arrprevstationcnt) === n) return like;
+      const { vehicletp, ...rest } = like;
+      return { ...rest, arrprevstationcnt: n, arrtime: Math.round((num(like.arrtime) * n) / Math.max(1, num(like.arrprevstationcnt))), since: at };
+    });
+  }
   if (kept.length !== coming.length) return plain(kept);
   return kept.map((a, i) => {
     const said = num(a.arrprevstationcnt);

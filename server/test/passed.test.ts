@@ -71,6 +71,14 @@ test('올 때가 한참 지났는데 위치에 없는 버스는 뺀다 (2026-12-
   assert.equal(dropPassed([late], [bus(38)], stops, 'S39', 100_000).length, 1);
 });
 
+test('도착 정보에 아직 없는 버스도 1분 안의 위치에 보이면 넣는다 (2026-12-24 종합터미널 13번)', () => {
+  const list = [arr(600, 6)];
+  assert.deepEqual(dropPassed(list, [bus(18), bus(14)], stops, 'S20', 0, true), [arr(200, 2), arr(600, 6)]);
+  assert.deepEqual(dropPassed(list, [bus(18), bus(14)], stops, 'S20', 0, false), list); // 오래된 위치
+  assert.deepEqual(dropPassed(list, [bus(19), bus(14)], stops, 'S20', 0, true), list); // 벌써 왔을 수 있다
+  assert.deepEqual(dropPassed(list, [bus(1), bus(3)], stops, 'S7', 0, true), list); // 기점에 서 있다
+});
+
 test('지나간 버스가 보이지 않으면 빼지 않는다', () => {
   assert.deepEqual(dropPassed([arr(100, 1)], [], stops, 'S20'), [arr(100, 1)]);
   assert.deepEqual(dropPassed([arr(100, 1)], [bus(38), bus(2)], stops, 'S20'), [arr(100, 1)]);
