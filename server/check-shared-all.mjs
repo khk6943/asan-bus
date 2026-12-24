@@ -1,7 +1,9 @@
 // 아산·천안 데이터에 같이 있는 정류장 전부를 본다. 앱이 잘 묶는지, 정류장 화면과 실제 버스 위치가 맞는지.
-// 사용: SERVER=https://... STOPS=0-60 node check-shared-all.mjs  (STOPS: 몇 번째부터 몇 번째 앞까지. 비우면 묶인 것만 보고 위치는 묻지 않는다)
-// 위치는 노선마다 45초 동안 다시 쓰고, 버스가 없는 노선은 10분 동안 다시 묻지 않는다. LIMIT번 물으면 멈춘다.
-const LIMIT = Number(process.env.LIMIT || 1500);
+// 사용: SERVER=https://... STOPS=0-60:300 node check-shared-all.mjs  (STOPS: 몇 번째부터 몇 번째 앞까지. 비우면 묶인 것만 보고 위치는 묻지 않는다)
+// 위치는 노선마다 45초 동안 다시 쓰고, 버스가 없는 노선은 10분 동안 다시 묻지 않는다. 콜론 뒤의 수만큼 물으면 멈춘다.
+import { readFileSync } from 'node:fs';
+
+const LIMIT = Number(process.env.STOPS?.split(':')[1] || 1500);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let slot = 0;
 const get = async (path, tries = 3) => {
@@ -25,15 +27,21 @@ const cityOf = (id) => (String(id).startsWith('ASB') ? '34040' : '34010');
 const meters = (a, c) => Math.hypot((a.gpslati - c.gpslati) * 111195, (a.gpslong - c.gpslong) * 111195 * Math.cos(a.gpslati * Math.PI / 180));
 
 const [asan, cheonan, ra, rc] = (await Promise.all([get('stops?city=34040'), get('stops?city=34010'), get('routes?city=34040'), get('routes?city=34010')])).map((x) => x.items);
+// 앱(lib/services/stop_merger.dart)과 같은 규칙. 예외로 적어 둔 쌍은 그 파일에서 읽는다.
+const dart = readFileSync(new URL('../lib/services/stop_merger.dart', import.meta.url), 'utf8');
+const listed = (name) => new Set(dart.split(`const ${name} = {`)[1].split('};')[0].match(/ASB\d+\|CAB\d+/g));
+const sames = listed('_same'), acrosses = listed('_across');
 const near = [];
 for (const a of asan) for (const c of cheonan) {
-  if (Math.abs(a.gpslati - c.gpslati) > 0.0005) continue;
-  const d = meters(a, c);
-  if (d <= 15 || (d <= 30 && norm(a.nodenm) === norm(c.nodenm))) near.push({ a, c, d });
+  if (Math.abs(a.gpslati - c.gpslati) > 0.001) continue;
+  const d = meters(a, c), pair = `${a.nodeid}|${c.nodeid}`;
+  if (acrosses.has(pair)) continue;
+  const sure = sames.has(pair) || digits(a.nodeid) === digits(c.nodeid);
+  if (sure ? d <= 100 : d <= 15 || (d <= 30 && norm(a.nodenm) === norm(c.nodenm))) near.push({ a, c, d, rank: sure ? -1 : d });
 }
 const mate = new Map();
 const pairs = [];
-for (const p of near.sort((x, y) => x.d - y.d)) if (!mate.has(p.a.nodeid) && !mate.has(p.c.nodeid)) { mate.set(p.a.nodeid, p.c.nodeid); mate.set(p.c.nodeid, p.a.nodeid); pairs.push(p); }
+for (const p of near.sort((x, y) => x.rank - y.rank)) if (!mate.has(p.a.nodeid) && !mate.has(p.c.nodeid)) { mate.set(p.a.nodeid, p.c.nodeid); mate.set(p.c.nodeid, p.a.nodeid); pairs.push(p); }
 
 // id의 숫자가 같으면 공공데이터에서도 같은 정류장이다. 앱은 거리와 이름으로 묶으므로 둘을 견준다.
 const cBy = new Map(cheonan.map((c) => [digits(c.nodeid), c]));
@@ -88,7 +96,7 @@ if (!process.env.STOPS) {
 // 가까운 정류장끼리 이어서 보면 같은 노선의 위치를 다시 쓸 수 있다
 pairs.sort((p, q) => Math.floor(p.a.gpslong * 100) - Math.floor(q.a.gpslong * 100) || p.a.gpslati - q.a.gpslati);
 if (process.env.STOPS) {
-  const [from, to] = process.env.STOPS.split('-').map(Number);
+  const [from, to] = process.env.STOPS.split(':')[0].split('-').map(Number);
   let asked = 0;
   const seen = new Map(), stopsOf = new Map();
   const busesOf = async (id, maxAge = 45_000) => {

@@ -116,7 +116,7 @@ class _StopScreenState extends State<StopScreen> {
     if (CounterpartCache.has(_stop.primary)) return;
     try {
       await searchIndex.ensureReady(widget.api);
-      final nearby = searchIndex.nearby(_stop.lat, _stop.lng, radius: 50);
+      final nearby = searchIndex.nearby(_stop.lat, _stop.lng, radius: StopMerger.sameIdMeters);
       final merged = StopMerger.attachCounterpart(_stop, nearby);
       final other = merged.members.length > 1 ? merged.members.last : null;
       CounterpartCache.put(_stop.primary, other);
