@@ -96,7 +96,7 @@ class ArrivalSnapshot {
     final passed = age.inSeconds;
     return [
       for (final a in _arrivals)
-        if (a.arrTimeSec - passed > -30) a.withArrTime(a.arrTimeSec - passed)
+        if (a.noTime || a.arrTimeSec - passed > -30) a.withArrTime(a.arrTimeSec - passed)
     ];
   }
 }
@@ -111,6 +111,9 @@ class Arrival {
   final int stopsAway;
   final bool lowFloor;
 
+  /// 공공데이터의 남은 시간을 믿을 수 없는 버스 (기점에서 막 떠났거나 떠나기 전). 몇 정류장 전인지만 보여준다.
+  final bool noTime;
+
   const Arrival({
     required this.cityCode,
     required this.routeId,
@@ -119,6 +122,7 @@ class Arrival {
     required this.arrTimeSec,
     required this.stopsAway,
     required this.lowFloor,
+    this.noTime = false,
   });
 
   Arrival withArrTime(int sec) => Arrival(
@@ -129,6 +133,7 @@ class Arrival {
         arrTimeSec: sec < 0 ? 0 : sec,
         stopsAway: stopsAway,
         lowFloor: lowFloor,
+        noTime: noTime,
       );
 
   factory Arrival.fromTago(Map<String, dynamic> j, String cityCode) => Arrival(
@@ -139,6 +144,7 @@ class Arrival {
         arrTimeSec: asInt(j['arrtime']) ?? 0,
         stopsAway: asInt(j['arrprevstationcnt']) ?? 0,
         lowFloor: asString(j['vehicletp']).contains('저상'),
+        noTime: j['notime'] != null,
       );
 }
 

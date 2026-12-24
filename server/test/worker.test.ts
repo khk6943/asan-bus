@@ -27,7 +27,9 @@ before(async () => {
       const item = url.pathname.endsWith('getSttnNoList')
         ? Array.from({ length: 2500 }, (_, i) => ({ nodeid: `N${i}`, nodenm: `정류장 ${i}`, gpslati: 36.7, gpslong: 127 }))
         : url.pathname.endsWith('getRouteAcctoBusLcList') ? [{ vehicleno: '충남70자1254', nodeid: 'STOP5', nodeord: 5 }]
-        : url.pathname.endsWith('getRouteAcctoThrghSttnList') ? [3, 4, 5, 6].map((n) => ({ nodeid: `STOP${n}`, nodeord: n }))
+        : url.pathname.endsWith('getRouteAcctoThrghSttnList') ? [3, 4, 5, 6, 9].map((n) => ({ nodeid: `STOP${n}`, nodeord: n }))
+        : url.pathname.endsWith('getSttnThrghRouteList') ? [{ routeid: 'ROUTE621', routeno: 621, routetp: '간선버스' }]
+        : url.searchParams.get('nodeId') === 'STOP9' ? []
         : url.searchParams.get('nodeId') === 'STOP5' ? [{ routeid: 'ROUTE14', arrtime: 180, arrprevstationcnt: 2 }, { routeid: 'ROUTE20', arrtime: 900, arrprevstationcnt: 9 }]
         : [{ routeid: 'R1', routeno: 20, arrtime: 562, nodenm: '안 쓰는 값' }];
       return new Response(JSON.stringify({ response: { header: { resultCode: '00' }, body: { items: { item } } } }));
@@ -63,10 +65,17 @@ test('지나간 버스: 처음에는 바로 보여주고, 다시 물으면 위�
   const second = await get('/v1/arrivals?city=34010&node=STOP5&wait=1');
   assert.equal(second.body.stale, false);
   assert.deepEqual(routes(second), ['ROUTE20']);
-  assert.equal(calls.length, n + 3); // 위치와 정류장 목록 한 번씩
+  assert.equal(calls.length, n + 5); // 가까운 노선과 먼 노선의 위치·정류장 목록 한 번씩
   const third = await get('/v1/arrivals?city=34010&node=STOP5');
   assert.deepEqual([third.body.stale, routes(third)], [false, ['ROUTE20']]);
-  assert.equal(calls.length, n + 3);
+  assert.equal(calls.length, n + 5);
+});
+
+test('도착 정보에 없는 노선도 버스가 오고 있으면 정류장 수를 알려준다', async () => {
+  await get('/v1/stop-routes?city=34010&node=STOP9');
+  const r = await get('/v1/arrivals?city=34010&node=STOP9&wait=1');
+  const { routeno, arrprevstationcnt, notime } = r.body.items[0];
+  assert.deepEqual([r.body.items.length, routeno, arrprevstationcnt, notime], [1, 621, 4, 1]);
 });
 
 test('도시 전체 정류장 목록', async () => {
@@ -101,7 +110,7 @@ test('측정용 주소와 사용량', async () => {
     assert.equal(r.body.colo, 'ICN');
   }
   const usage = Object.values((await get('/diag/usage', h)).body);
-  assert.deepEqual(usage, [3, 1, 1, 1]); // 도착, 위치, 노선, 정류장
+  assert.deepEqual(usage, [4, 3, 3, 2]); // 도착, 위치, 노선, 정류장
 });
 
 test('개인정보처리방침: 앱과 같은 글을 웹 페이지로 보여준다', async () => {

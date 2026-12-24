@@ -41,9 +41,8 @@ class _RouteScreenState extends State<RouteScreen> {
 
   late BusRoute _route = widget.route;
   List<RouteStop>? _stops;
-  List<BusLocation> _buses = [];
-  bool _busesKnown = false; // 믿을 만한 버스 위치가 있는지
-  DateTime? _busesAt;
+  /// 도시별로 받은 버스 위치. 두 도시를 다니는 노선은 도시마다 다른 버스가 나온다.
+  final Map<String, ({List<BusLocation> buses, DateTime at})> _located = {};
   Object? _error;
   bool _loadingBuses = false;
   bool _showMap = false;
@@ -110,35 +109,36 @@ class _RouteScreenState extends State<RouteScreen> {
     }
   }
 
+  List<BusRoute> get _sources => [_route, ?searchIndex.otherCity(_route)];
+
+  List<BusLocation> get _buses => [for (final l in _located.values) ...l.buses];
+
+  /// 믿을 만한 버스 위치가 모두 있는지
+  bool get _busesKnown => _sources.every((r) => _located.containsKey(r.cityCode));
+
   Future<void> _loadBuses() async {
     if (_loadingBuses) return;
     setState(() => _loadingBuses = true);
-    try {
-      void show(List<BusLocation> buses) {
-        if (!mounted) return;
-        setState(() {
-          _buses = buses;
-          _busesKnown = true;
-          _busesAt = DateTime.now();
-        });
-      }
+    await Future.wait(_sources.map(_locate));
+    if (!mounted) return;
+    setState(() {
+      _loadingBuses = false;
+      _elapsed = 0;
+    });
+  }
 
-      show(await widget.api.busLocations(_route.cityCode, _route.routeId, onStale: show));
+  Future<void> _locate(BusRoute r) async {
+    void show(List<BusLocation> buses) {
+      if (mounted) setState(() => _located[r.cityCode] = (buses: buses, at: DateTime.now()));
+    }
+
+    try {
+      show(await widget.api.busLocations(r.cityCode, r.routeId, onStale: show));
     } catch (_) {
       // 위치 정보는 실패해도 정류장 목록은 보여준다. 오래된 버스 위치는 지운다
-      final at = _busesAt;
+      final at = _located[r.cityCode]?.at;
       if (mounted && at != null && DateTime.now().difference(at) > const Duration(minutes: 3)) {
-        setState(() {
-          _buses = [];
-          _busesKnown = false;
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _loadingBuses = false;
-          _elapsed = 0;
-        });
+        setState(() => _located.remove(r.cityCode));
       }
     }
   }
@@ -358,6 +358,7 @@ class _RouteScreenState extends State<RouteScreen> {
           [
             if (left != null) '앞차 $left 출발',
             if (next.schoolOnly) '방학에는 쉬어요',
+            if (table.note.isNotEmpty && isDayOff(next.day, timetables.holidays)) '쉬는 날은 다를 수 있어요',
             '${formatChecked(table.checked)} 기준 시간표',
           ].join(' · '),
           textAlign: TextAlign.center,

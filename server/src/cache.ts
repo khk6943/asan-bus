@@ -44,6 +44,11 @@ export class SharedCache {
     return this.result(await refresh, false);
   }
 
+  /** 마지막으로 받은 답. 얼마나 오래됐는지 따지지 않는다. */
+  last(key: string): Entry | undefined {
+    return this.store.get(key);
+  }
+
   /** 저장된 답이 maxAge(초) 안의 것이면 준다. TAGO에는 묻지 않는다. */
   peek(key: string, maxAge: number): string | undefined {
     const hit = this.store.get(key);
