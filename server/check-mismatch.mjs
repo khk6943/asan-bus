@@ -45,7 +45,7 @@ for (const [city, prefix] of [['34040', '아산'], ['34010', '천안']]) {
     for (const gap of [2, 8, 25]) {
       const s = stops.find((x) => x.nodeord >= bus.nodeord + gap);
       if (!s) continue;
-      const arr = await tryGet(`arrivals?city=${city}&node=${s.nodeid}&wait=1`);
+      const arr = await tryGet(`arrivals?city=${city}&node=${s.nodeid}&quiet=1&wait=1`);
       if (!arr) continue;
       const mine = arr.items.filter((a) => a.routeid === r.routeid).sort((a, b) => a.arrprevstationcnt - b.arrprevstationcnt);
       const real = loc.items.map((b) => s.nodeord - b.nodeord).filter((n) => n > 0).sort((a, b) => a - b);
@@ -61,7 +61,7 @@ for (const [city, prefix] of [['34040', '아산'], ['34010', '천안']]) {
   const names = city === '34040' ? ['온양온천역', '아산시외버스터미널', '천안아산역'] : ['천안역', '종합터미널', '두정역', '천안아산역'];
   const hubs = names.flatMap((n) => all.filter((s) => String(s.nodenm).replace(/\s/g, '').includes(n)).slice(0, 3));
   await each(hubs, async (s) => {
-    const arr = await tryGet(`arrivals?city=${city}&node=${s.nodeid}&wait=1`);
+    const arr = await tryGet(`arrivals?city=${city}&node=${s.nodeid}&quiet=1&wait=1`);
     if (!arr) return;
     const near = [...new Set(arr.items.filter((a) => a.arrtime <= 420).sort((a, b) => a.arrtime - b.arrtime).map((a) => a.routeid))];
     console.log(`\n[${prefix} 붐비는 곳] ${s.nodenm} ${s.nodeid}: ${arr.items.length}대, 7분 안 노선 ${near.length}개`);
@@ -90,7 +90,7 @@ console.log(`\n${clock()} 지켜보기 ${watch.length}곳`);
 await Promise.all(watch.map(async ({ city, r, s }) => {
   const lines = [`\n== ${r.routeno} ${r.routeid} → ${s.nodenm} ${s.nodeid} 순번 ${s.nodeord}`];
   for (let i = 0; i < 26; i++) {
-    const [arr, loc] = await Promise.all([tryGet(`arrivals?city=${city}&node=${s.nodeid}&wait=1`), tryGet(`buses?city=${city}&route=${r.routeid}&wait=1`)]);
+    const [arr, loc] = await Promise.all([tryGet(`arrivals?city=${city}&node=${s.nodeid}&quiet=1&wait=1`), tryGet(`buses?city=${city}&route=${r.routeid}&wait=1`)]);
     lines.push(`${clock()} 나이 ${arr?.age} [${arr?.items.filter((a) => a.routeid === r.routeid).map(short).join(', ')}] 위치 ${loc?.items.map((b) => `${b.vehicleno}@${b.nodeord}`).join(' ')}`);
     await sleep(17_000);
   }

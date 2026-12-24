@@ -39,7 +39,7 @@ await Promise.all(targets.map(async ({ r, bus, target }) => {
   while (Date.now() < end && !(passedAt && Date.now() - passedAt > 240_000)) {
     try {
       const [arr, loc] = await Promise.all([
-        get(`arrivals?city=${city}&node=${target.nodeid}&wait=1`), get(`buses?city=${city}&route=${r.routeid}&wait=1`),
+        get(`arrivals?city=${city}&node=${target.nodeid}&quiet=1&wait=1`), get(`buses?city=${city}&route=${r.routeid}&wait=1`),
       ]);
       const mine = loc.items.find((b) => b.vehicleno === bus.vehicleno);
       if (mine && mine.nodeord >= target.nodeord && !passedAt) passedAt = Date.now();

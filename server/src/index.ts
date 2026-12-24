@@ -4,7 +4,9 @@ import { CITIES, KINDS, pick, type Kind } from './kinds.ts';
 import { dropPassed, markNoTime, markSince, nearRoutes, tooFast, unlistedBuses, withoutSince } from './passed.ts';
 import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
+import { RouteIndex } from './route-index.ts';
 import { HOLIDAYS, TIMETABLES, mayBeRunning } from './timetables.ts';
+import { WarmStops, nextHour } from './warm.ts';
 
 interface Env {
   BUS: DurableObjectNamespace<BusHub>;
@@ -30,9 +32,23 @@ const AT_ONCE = 4;
 const UNLISTED_BUDGET = 5000;
 /** 버스 위치를 이만큼만 기다린다. 늦으면 도착 정보를 그대로 준다. */
 const VERIFY_WAIT_MS = 5000;
+/** 갖고 있던 도착 정보는 이미 지나간 버스를 담고 있기 쉽다. 가까운 버스의 위치를 이만큼은 기다려 맞춘 뒤 보여준다. */
+const HELD_WAIT_MS = 2000;
+/** 자주 여는 정류장을 미리 받아 두는 것은 하루 사용량이 이만큼일 때까지. 사람이 열 때 쓸 몫을 남긴다. */
+const WARM_BUDGET = 4500;
+/** 받은 지 이만큼(초) 지나면 미리 다시 받는다. 3분이 지나면 보여줄 수 없으므로 한두 번 실패할 여유를 둔다. */
+const WARM_AGE = 100;
+const WARM_EVERY_MS = 30_000;
+/** 노선마다 서는 정류장을 모아 두는 것은 하루 사용량이 이만큼일 때까지, 한 번에 이만큼씩 */
+const INDEX_BUDGET = 3000;
+const INDEX_AT_ONCE = 2;
+/** 이만큼의 정류장까지는 처음부터 세 번 겹쳐 묻는다. 더 많이 한꺼번에 물으면 TAGO가 거절한다. */
+const EAGER_LOADS = 2;
 /** 한 IP가 1분에 물을 수 있는 횟수. 통신사는 여러 폰이 IP를 같이 쓰므로 넉넉하게. */
 const PER_IP_PER_MINUTE = 240;
 
+/** 위치를 물어볼 노선과, 얼마나 오래된 위치까지 괜찮은지 */
+type Verify = { route: string; age: Pick<Kind, 'fresh' | 'stale'> };
 type Reply = { status: number; body: string };
 const failure = (status: number, error: string): Reply => ({ status, body: JSON.stringify({ error }) });
 
@@ -42,12 +58,21 @@ export class BusHub extends DurableObject<Env> {
   private cache: SharedCache;
   private minute = 0;
   private hits = new Map<string, number>();
+  private awake = false;
+  private warm: WarmStops;
+  private routeIndex: RouteIndex;
+  /** 급하게 받는 중인 도착 정보 수 */
+  private urgentLoads = 0;
+  /** 정류장마다 버스 위치를 묻는 중인 일 */
+  private asking = new Map<string, Promise<void>>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec('CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at INTEGER NOT NULL, json TEXT NOT NULL) WITHOUT ROWID');
     this.sql.exec('CREATE TABLE IF NOT EXISTS usage (key TEXT PRIMARY KEY, calls INTEGER NOT NULL) WITHOUT ROWID');
+    this.warm = new WarmStops(this.sql);
+    this.routeIndex = new RouteIndex(this.sql);
     this.cache = new SharedCache(
       {
         get: (key) => this.sql.exec<{ at: number; json: string }>('SELECT at, json FROM cache WHERE key = ?', key).toArray()[0],
@@ -57,13 +82,24 @@ export class BusHub extends DurableObject<Env> {
     );
   }
 
-  async query(name: string, city: string, id: string, wait: boolean, ip: string): Promise<Reply> {
+  async query(name: string, city: string, id: string, wait: boolean, ip: string, quiet = false): Promise<Reply> {
     const apiKey = this.env.TAGO_API_KEY?.trim();
     if (!apiKey) return failure(503, '서버에 API 키가 없음');
     if (this.tooMany(ip)) return failure(429, '요청이 너무 많음');
 
+    if (!this.awake) {
+      this.awake = true;
+      this.ctx.waitUntil(this.wakeWithin(WARM_EVERY_MS));
+    }
     try {
-      let r = await this.load(name, city, id, wait, apiKey);
+      if (name === 'arrivals') {
+        if (!quiet && this.warm.note(`${city}:${id}`, Date.now())) this.ctx.waitUntil(this.wakeWithin(WARM_EVERY_MS));
+        // 새 도착 정보를 기다리는 동안, 알고 있는 노선의 버스 위치를 함께 묻는다
+        const key = `arrivals:${city}:${id}`;
+        const known = this.cache.peek(key, KINDS.arrivals.stale);
+        if (known && !this.cache.peek(key, KINDS.arrivals.fresh)) this.ctx.waitUntil(this.askLocations(this.toVerify(JSON.parse(known), city, id).queue, city, id, apiKey));
+      }
+      let r = (name === 'stop-routes' && this.knownRoutes(city, id, apiKey)) || await this.load(name, city, id, wait, apiKey);
       if (name === 'arrivals') r = await this.withoutPassed(r, city, id, wait, apiKey);
       return { status: 200, body: `{"age":${r.age},"stale":${r.stale},"items":${r.json}}` };
     } catch (e) {
@@ -80,19 +116,78 @@ export class BusHub extends DurableObject<Env> {
     const isList = !kind.id;
     const key = `${name}:${city}:${id}`;
     return this.cache.get(key, age, wait, async (urgent) => {
+      const cold = urgent && name === 'arrivals';
+      const eager = cold && this.urgentLoads < EAGER_LOADS;
+      if (cold) this.urgentLoads++;
       const items = await fetchItems(buildUrl(kind.path, params, apiKey), {
         fetch: (url, init) => fetch(url, init),
         spend: (extra) => this.spend(kind.api, extra ? RETRY_BUDGET : DAILY_BUDGET),
         // 전체 목록은 커서 오래 걸린다. 중복 요청 없이 기다린다.
         // 보여줄 게 없어 사용자가 기다릴 때는 더 일찍, 더 여러 번 묻는다.
-        ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : urgent ? { hedgeMs: [400, 1200, 2500], maxAttempts: 14 } : { hedgeMs: [4000] }),
-      });
+        ...(isList ? { timeoutMs: 40000, hedgeMs: [] } : urgent ? { hedgeMs: eager ? [0, 0, 800, 2500] : [400, 1200, 2500], maxAttempts: 14 } : { hedgeMs: [4000] }),
+      }).finally(() => { if (cold) this.urgentLoads--; });
       if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
       const picked = pick(items, kind.fields);
       if (name !== 'arrivals') return JSON.stringify(picked);
       const before = this.cache.last(key);
       return JSON.stringify(markSince(picked, before && { at: before.at, items: JSON.parse(before.json) }, Date.now()));
     });
+  }
+
+  /** 처음 여는 정류장의 노선 목록. 모아 둔 것으로 바로 답하고 진짜 목록은 뒤에서 받는다. */
+  private knownRoutes(city: string, node: string, apiKey: string): Result | null {
+    if (this.cache.peek(`stop-routes:${city}:${node}`, KINDS['stop-routes'].stale)) return null;
+    const found = this.routeIndex.routesAt(city, node, this.allRoutes(city));
+    if (!found) return null;
+    this.ctx.waitUntil(this.load('stop-routes', city, node, false, apiKey).catch(() => {}));
+    return { age: 0, stale: true, json: JSON.stringify(found) };
+  }
+
+  private allRoutes(city: string): Item[] {
+    return JSON.parse(this.cache.peek(`routes:${city}:`, KINDS.routes.stale) ?? '[]');
+  }
+
+  /** 늦어도 이 시간 안에는 alarm이 돌게 한다 */
+  private async wakeWithin(ms: number): Promise<void> {
+    const at = await this.ctx.storage.getAlarm();
+    if (at === null || at > Date.now() + ms) await this.ctx.storage.setAlarm(Date.now() + ms);
+  }
+
+  /** 자주 여는 정류장의 도착 정보와 노선별 정류장 목록을 미리 받아 둔다. */
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    let next = nextHour(now);
+    try {
+      const apiKey = this.env.TAGO_API_KEY?.trim();
+      if (!apiKey) return;
+      this.warm.forgetOld(now);
+      const stops = this.used('arrival') < WARM_BUDGET ? this.warm.targets(now) : [];
+      const jobs = stops
+        .filter((s) => !this.cache.peek(`arrivals:${s}`, WARM_AGE))
+        .map((s) => async () => {
+          const [city, node] = s.split(':');
+          this.count('미리 받기');
+          await this.load('arrivals', city, node, true, apiKey, { fresh: 0, stale: KINDS.arrivals.stale });
+        });
+      const todo = this.used('route') < INDEX_BUDGET
+        ? CITIES.flatMap((city) => this.routeIndex.missing(city, this.allRoutes(city), now).map((route) => ({ city, route })))
+        : [];
+      // 한 노선이 계속 실패해도 다른 노선은 모이도록 아무 데서나 시작한다
+      const from = Math.floor(Math.random() * todo.length);
+      for (const { city, route } of todo.slice(from, from + INDEX_AT_ONCE)) {
+        jobs.push(async () => {
+          const r = await this.load('route-stops', city, route, false, apiKey);
+          this.routeIndex.put(city, route, JSON.parse(r.json), Date.now());
+        });
+      }
+      await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+        for (let job = jobs.shift(); job; job = jobs.shift()) await job().catch(() => {});
+      }));
+      if (stops.length > 0 || todo.length > 0) next = Math.max(now + WARM_EVERY_MS, Date.now() + 5000);
+    } finally {
+      // 그사이 누가 정류장을 열어 더 이른 때로 맞췄으면 그대로 둔다
+      await this.wakeWithin(next - Date.now());
+    }
   }
 
   /**
@@ -102,7 +197,6 @@ export class BusHub extends DurableObject<Env> {
   private async withoutPassed(r: Result, city: string, node: string, wait: boolean, apiKey: string): Promise<Result> {
     let items: Item[] = JSON.parse(r.json);
     const at = Date.now() - r.age * 1000;
-    const routes = nearRoutes(items);
     for (const route of new Set(items.filter(tooFast).map((a) => String(a.routeid)))) {
       const key = `route-stops:${city}:${route}`;
       const stops = this.cache.peek(key, KINDS['route-stops'].stale);
@@ -111,40 +205,27 @@ export class BusHub extends DurableObject<Env> {
       else if (this.used('route') < VERIFY_BUDGET) this.ctx.waitUntil(this.load('route-stops', city, route, false, apiKey).catch(() => {}));
     }
     let unverified = false;
-    const canAsk = this.used('location') < VERIFY_BUDGET && this.used('route') < VERIFY_BUDGET;
-    const saved = (route: string, busAge: number) => {
-      const buses = this.cache.peek(`buses:${city}:${route}`, busAge);
-      const stops = this.cache.peek(`route-stops:${city}:${route}`, KINDS['route-stops'].stale);
-      return buses && stops ? { route, buses, stops } : null;
-    };
-    // 먼 버스도 정류장 수가 몇 분씩 늦어서 노선 화면과 달라 보인다. 가까운 노선 다음에 덜 자주 묻는다.
-    const byTime = [...items].sort((a, b) => Number(a.arrtime) - Number(b.arrtime)).map((a) => String(a.routeid));
-    const others = [...new Set(byTime)].filter((route) => !routes.includes(route));
-    const far = canAsk && this.used('location') < FAR_BUDGET ? others.slice(0, MAX_FAR_ROUTES) : [];
-    // 도착 정보에 없는 노선도 버스가 오고 있을 수 있다. 요즘 떠난 버스가 있을 만한 노선만 본다.
-    const listed = new Set(items.map((a) => a.routeid));
-    const here: Item[] = JSON.parse(this.cache.peek(`stop-routes:${city}:${node}`, KINDS['stop-routes'].stale) ?? '[]');
-    const missing = here.filter((h) => !listed.has(h.routeid) && mayBeRunning(String(h.routeid), koreanMinute()));
-    const queue = [
-      ...(canAsk ? routes.map((route) => ({ route, age: VERIFY_LOCATION })) : []),
-      ...far.map((route) => ({ route, age: FAR_LOCATION })),
-      ...(canAsk && this.used('location') < UNLISTED_BUDGET ? missing.map((m) => ({ route: String(m.routeid), age: FAR_LOCATION })) : []),
-    ];
+    let waited = 0;
+    const { routes, others, missing, queue } = this.toVerify(items, city, node);
+    const saved = (route: string, busAge: number) => this.savedBuses(city, route, busAge);
     if (wait) {
-      const ask = async () => {
-        for (let q = queue.shift(); q; q = queue.shift()) {
-          const { route, age } = q;
-          await Promise.all([
-            this.load('buses', city, route, true, apiKey, age),
-            this.load('route-stops', city, route, false, apiKey),
-          ]).catch(() => {});
-        }
-      };
       // 늦으면 받은 것만으로 답하고, 나머지는 뒤에서 받아 다음 답에 쓴다
-      const all = Promise.all(Array.from({ length: AT_ONCE }, ask));
+      const all = (this.asking.get(`${city}:${node}`) ?? Promise.resolve()).then(() => this.askLocations(queue, city, node, apiKey));
       this.ctx.waitUntil(all);
       await Promise.race([all, new Promise((done) => setTimeout(done, VERIFY_WAIT_MS))]);
-    } else unverified = queue.some((q) => !saved(q.route, q.age.stale));
+    } else {
+      const near = queue.filter((q) => q.age === VERIFY_LOCATION && !saved(q.route, q.age.stale));
+      if (r.stale && near.length > 0) {
+        const from = Date.now();
+        const all = Promise.all(near.map((q) => this.locate(q, city, apiKey)));
+        this.ctx.waitUntil(all);
+        await Promise.race([all, new Promise((done) => setTimeout(done, HELD_WAIT_MS))]);
+        waited = Math.round((Date.now() - from) / 1000);
+      }
+      unverified = queue.some((q) => !saved(q.route, q.age.stale));
+      // 앱이 곧 wait=1로 다시 물으므로 먼저 시작해 둔다
+      if (unverified) this.ctx.waitUntil(this.askLocations(queue, city, node, apiKey));
+    }
     // 지나간 버스는 되돌아오지 않으므로 조금 오래된 위치라도 쓴다
     const known = [...routes, ...others].map((route) => saved(route, KINDS.arrivals.stale));
     const done: Item[] = [];
@@ -168,7 +249,58 @@ export class BusHub extends DurableObject<Env> {
     }
     items = [...items.map((a) => withoutSince(a, at)), ...done];
     // 앱은 더 나중에 받은 답만 쓴다. 곧 올 맞춘 답이 반올림 때문에 밀리지 않게 3초 앞선 것으로 답한다.
-    return { age: r.age + (unverified ? 3 : 0), stale: r.stale || unverified, json: JSON.stringify(items) };
+    return { age: r.age + waited + (unverified ? 3 : 0), stale: r.stale || unverified, json: JSON.stringify(items) };
+  }
+
+  /** 저장해 둔 버스 위치와 정류장 목록. 둘 다 있을 때만. */
+  private savedBuses(city: string, route: string, busAge: number) {
+    const buses = this.cache.peek(`buses:${city}:${route}`, busAge);
+    const stops = this.cache.peek(`route-stops:${city}:${route}`, KINDS['route-stops'].stale);
+    return buses && stops ? { route, buses, stops } : null;
+  }
+
+  /** 도착 정보를 맞추려고 버스 위치를 물어볼 노선들 (급한 순) */
+  private toVerify(items: Item[], city: string, node: string) {
+    const routes = nearRoutes(items);
+    const canAsk = this.used('location') < VERIFY_BUDGET && this.used('route') < VERIFY_BUDGET;
+    // 먼 버스도 정류장 수가 몇 분씩 늦어서 노선 화면과 달라 보인다. 가까운 노선 다음에 덜 자주 묻는다.
+    const byTime = [...items].sort((a, b) => Number(a.arrtime) - Number(b.arrtime)).map((a) => String(a.routeid));
+    const others = [...new Set(byTime)].filter((route) => !routes.includes(route));
+    const far = canAsk && this.used('location') < FAR_BUDGET ? others.slice(0, MAX_FAR_ROUTES) : [];
+    // 도착 정보에 없는 노선도 버스가 오고 있을 수 있다. 요즘 떠난 버스가 있을 만한 노선만 본다.
+    const listed = new Set(items.map((a) => a.routeid));
+    const here: Item[] = JSON.parse(this.cache.peek(`stop-routes:${city}:${node}`, KINDS['stop-routes'].stale) ?? '[]');
+    const missing = here.filter((h) => !listed.has(h.routeid) && mayBeRunning(String(h.routeid), koreanMinute()));
+    const queue = [
+      ...(canAsk ? routes.map((route) => ({ route, age: VERIFY_LOCATION })) : []),
+      ...far.map((route) => ({ route, age: FAR_LOCATION })),
+      ...(canAsk && this.used('location') < UNLISTED_BUDGET ? missing.map((m) => ({ route: String(m.routeid), age: FAR_LOCATION })) : []),
+    ];
+    return { routes, others, missing, queue };
+  }
+
+  /** 한 노선의 버스 위치와 정류장 목록을 받아 둔다. 실패해도 넘어간다. */
+  private async locate({ route, age }: Verify, city: string, apiKey: string): Promise<void> {
+    await Promise.all([
+      this.load('buses', city, route, true, apiKey, age),
+      this.load('route-stops', city, route, false, apiKey),
+    ]).catch(() => {});
+  }
+
+  /** 버스 위치를 묻는다. 같은 정류장에서 이미 묻는 중이면 그 일을 함께 기다린다. */
+  private askLocations(queue: Verify[], city: string, node: string, apiKey: string): Promise<void> {
+    const key = `${city}:${node}`;
+    const running = this.asking.get(key);
+    if (running) return running;
+    const left = [...queue];
+    const ask = async () => {
+      for (let q = left.shift(); q; q = left.shift()) {
+        await this.locate(q, city, apiKey);
+      }
+    };
+    const all = Promise.all(Array.from({ length: AT_ONCE }, ask)).then(() => { this.asking.delete(key); });
+    this.asking.set(key, all);
+    return all;
   }
 
   private count(what: string): void {
@@ -274,6 +406,8 @@ export default {
     if (idName && !/^[A-Za-z0-9]{3,30}$/.test(id)) return reply(failure(400, `${idName}가 잘못됨`));
 
     const wait = url.searchParams.get('wait') === '1';
-    return reply(await hub.query(name, city, id, wait, req.headers.get('cf-connecting-ip') ?? '?'));
+    // 재는 스크립트는 quiet=1로 물어서 자주 여는 정류장으로 세지 않게 한다
+    const quiet = url.searchParams.get('quiet') === '1';
+    return reply(await hub.query(name, city, id, wait, req.headers.get('cf-connecting-ip') ?? '?', quiet));
   },
 } satisfies ExportedHandler<Env>;

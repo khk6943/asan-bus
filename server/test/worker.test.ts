@@ -44,31 +44,35 @@ const get = async (path: string, headers: Record<string, string> = {}) => {
   return { status: res.status, body: (await res.json()) as any };
 };
 
+/** 정류장의 도착 정보를 TAGO에 물은 횟수 */
+const asked = (node: string) => calls.filter((c) => c.searchParams.get('nodeId') === node).length;
+const askedBuses = (route: string) => calls.filter((c) => c.pathname.endsWith('getRouteAcctoBusLcList') && c.searchParams.get('routeId') === route).length;
+
 test('도착 정보: 두 번째부터는 TAGO에 묻지 않는다', async () => {
   const first = await get('/v1/arrivals?city=34040&node=ASB1');
   assert.equal(first.status, 200);
   assert.deepEqual(first.body.items, [{ routeid: 'R1', routeno: 20, arrtime: 562 }]);
+  assert.equal(asked('ASB1'), 3); // 보여줄 것이 없으면 처음부터 세 번 겹쳐 묻는다
   await get('/v1/arrivals?city=34040&node=ASB1');
-  assert.equal(calls.length, 1);
+  assert.equal(asked('ASB1'), 3);
   assert.equal(calls[0].searchParams.get('serviceKey'), 'k+1');
   assert.equal(calls[0].searchParams.get('nodeId'), 'ASB1');
 });
 
 test('지나간 버스: 처음에는 바로 보여주고, 다시 물으면 위치를 보고 뺀다', async () => {
   const routes = (r: any) => r.body.items.map((i: any) => i.routeid);
-  const n = calls.length;
   const first = await get('/v1/arrivals?city=34010&node=STOP5');
   assert.equal(first.body.stale, true);
   assert.ok(first.body.age >= 3); // 다음 답보다 앞선 것이어야 앱이 다음 답을 쓴다
   assert.deepEqual(routes(first), ['ROUTE14', 'ROUTE20']);
-  assert.equal(calls.length, n + 1);
   const second = await get('/v1/arrivals?city=34010&node=STOP5&wait=1');
   assert.equal(second.body.stale, false);
   assert.deepEqual(routes(second), ['ROUTE20']);
-  assert.equal(calls.length, n + 5); // 가까운 노선과 먼 노선의 위치·정류장 목록 한 번씩
+  assert.deepEqual([askedBuses('ROUTE14'), askedBuses('ROUTE20')], [1, 1]); // 먼저 시작해 둔 것과 겹쳐도 한 번씩
+  const n = calls.length;
   const third = await get('/v1/arrivals?city=34010&node=STOP5');
   assert.deepEqual([third.body.stale, routes(third)], [false, ['ROUTE20']]);
-  assert.equal(calls.length, n + 5);
+  assert.equal(calls.length, n);
 });
 
 test('도착 정보에 없는 노선도 버스가 오고 있으면 정류장 수를 알려준다', async () => {
@@ -109,8 +113,9 @@ test('측정용 주소와 사용량', async () => {
     assert.equal(r.body.ok, true);
     assert.equal(r.body.colo, 'ICN');
   }
-  const usage = Object.values((await get('/diag/usage', h)).body);
-  assert.deepEqual(usage, [4, 3, 3, 2]); // 도착, 위치, 노선, 정류장
+  const usage = Object.values((await get('/diag/usage', h)).body) as number[];
+  assert.equal(usage.length, 4); // 도착, 위치, 노선, 정류장
+  assert.equal(usage.reduce((a, b) => a + b), calls.length - 1); // worker에서 재는 한 번은 세지 않는다
 });
 
 test('개인정보처리방침: 앱과 같은 글을 웹 페이지로 보여준다', async () => {
