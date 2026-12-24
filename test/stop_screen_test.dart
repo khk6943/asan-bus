@@ -68,6 +68,35 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('도착 정보가 늦어도 시간표의 다음 출발을 먼저 보여준다', (tester) async {
+    timetables.setForTest(const [
+      Timetable(routeId: 'ASB288000238', start: '성환터미널', checked: '2026-12-22', times: ['08:40', '10:40']),
+    ]);
+    koreaNow = () => DateTime.utc(2026, 12, 24, 9, 45);
+    const stop = StopRef(cityCode: '34040', nodeId: 'T13', nodeNo: '1', name: '정류장', lat: 36.8, lng: 127.1);
+    searchIndex.setForTest(const [stop], const []);
+    final arrived = Completer<void>();
+    final api = TagoClient(
+      base: 'https://s.example',
+      httpClient: MockClient((req) async {
+        final isRoutes = req.url.path.endsWith('stop-routes');
+        if (!isRoutes) await arrived.future;
+        return http.Response.bytes(
+            utf8.encode(jsonEncode({'age': 0, 'stale': false, 'items': isRoutes ? routes : const []})), 200);
+      }),
+    );
+    await tester.pumpWidget(MaterialApp(home: StopScreen(stop: const MergedStop([stop]), api: api)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('다음 출발 10시 40분'), findsOneWidget);
+    expect(find.text('도착 정보 확인 중…'), findsNWidgets(2)); // 240번 아래줄, 시간표가 없는 220번
+    arrived.complete();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('10시 40분 출발 대기'), findsOneWidget);
+    expect(find.text('도착 정보 확인 중…'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('오는 버스가 없어도 정류장의 모든 노선을 번호 순으로 보여준다', (tester) async {
     await open(tester, 'T1', []);
     expect(find.text('지금 오는 버스 없음'), findsNWidgets(2));

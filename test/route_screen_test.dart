@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:asan_bus/api/tago_client.dart';
@@ -14,10 +15,12 @@ import 'package:material_ui/material_ui.dart';
 const route = BusRoute(
     cityCode: '34040', routeId: 'ASB288000002', routeNo: '100', routeType: '간선버스', startStop: '신인2통 방죽안', endStop: '송악환승센터');
 
-Future<void> open(WidgetTester tester, {List<Map<String, dynamic>>? buses, List<Map<String, dynamic>>? otherCityBuses}) async {
+Future<void> open(WidgetTester tester,
+    {List<Map<String, dynamic>>? buses, List<Map<String, dynamic>>? otherCityBuses, Map<String, Future<void>> slow = const {}}) async {
   final api = TagoClient(
     base: 'https://s.example',
     httpClient: MockClient((req) async {
+      await slow[req.url.path.split('/').last];
       final items = switch (req.url.path.split('/').last) {
         'route-stops' => [
             for (var i = 1; i <= 5; i++)
@@ -81,11 +84,43 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('버스 위치를 받지 못했으면 보여주지 않는다', (tester) async {
+  final early = find.text('다음 출발 : 19시 55분');
+
+  testWidgets('버스 위치와 정류장 목록을 기다리지 않고 다음 출발을 먼저 보여준다', (tester) async {
+    final located = Completer<void>(), listed = Completer<void>();
+    await open(tester, buses: [], slow: {'buses': located.future, 'route-stops': listed.future});
+    expect(early, findsOneWidget);
+    expect(find.text('지금 오는 버스가 있는지 확인 중…'), findsOneWidget);
+    expect(card, findsNothing); // 아직 "출발 대기"라고 하지는 않는다
+    located.complete(); // 정류장 목록이 늦어도 버스 위치를 따로 받는다
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(card, findsOneWidget);
+    expect(early, findsNothing);
+    listed.complete();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(card, findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('먼저 보여준 다음 출발은 오는 버스를 찾으면 사라진다', (tester) async {
+    final listed = Completer<void>();
+    await open(tester, buses: [bus(2)], slow: {'route-stops': listed.future});
+    expect(early, findsOneWidget); // 버스가 내 정류장을 지났는지 아직 모른다
+    listed.complete();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(early, findsNothing);
+    expect(card, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('버스 위치를 받지 못했으면 출발 대기라고 하지 않고 시간표만 알려준다', (tester) async {
     await open(tester);
     expect(card, findsNothing);
     await tester.pump(TagoClient.retryDelay); // 한 번 더 물어도 못 받은 뒤에도
+    await tester.pump(const Duration(milliseconds: 100));
     expect(card, findsNothing);
+    expect(early, findsOneWidget);
+    expect(find.text('지금 오는 버스가 있는지는 확인하지 못했어요'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
