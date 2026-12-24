@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropPassed, markNoTime, markSince, nearRoutes, unlistedBuses, withoutSince } from '../src/passed.ts';
+import { dropPassed, markNoTime, markSince, nearRoutes, trackVanished, unlistedBuses, withoutSince } from '../src/passed.ts';
 
 const stops = Array.from({ length: 40 }, (_, i) => ({ nodeid: `S${i + 1}`, nodeord: i + 1 }));
 const bus = (nodeord: number) => ({ nodeord });
@@ -87,6 +87,43 @@ test('도착 정보에 아예 없는 노선은 오고 있는 버스를 위치로
   assert.deepEqual(found([bus(19), bus(20)]), []); // 벌써 왔을 수 있다
   assert.deepEqual(found([bus(16)], 5), []); // 오래된 위치
   assert.deepEqual(unlistedBuses(route, [bus(8)], [], 'S20', 2), []);
+});
+
+test('종점 바로 앞까지 온 것을 본 버스가 사라졌을 때만 운행을 마친 것으로 본다 (2026-12-24 종합터미널 121번)', () => {
+  const car = (vehicleno: string, nodeord: number) => ({ vehicleno, nodeord });
+  const first = { at: 1000, items: [car('A', 39), car('B', 21)] };
+  const once = trackVanished([], first, [car('B', 21)], 30_000);
+  const gone = trackVanished(once, { at: 30_000, items: [car('B', 21)] }, [car('B', 21)], 60_000);
+  assert.deepEqual(gone, [{ vehicleno: 'A', nodeord: 39, seenAt: 1000, missed: 2 }]);
+  const a = { ...arr(84, 1), since: 500 };
+  const b = { ...arr(1900, 19), since: 500 };
+  const drop = (list: object[], v = gone, node = 'S40') => dropPassed(list as ReturnType<typeof arr>[], [car('B', 21)], stops, node, 30_000, true, v).length;
+  assert.equal(drop([a, b]), 1);
+  assert.equal(drop([a, b], []), 2); // 신호가 없어서 본 적 없는 버스는 남긴다
+  assert.equal(drop([a, b], once), 2); // 한 번만 안 보였다
+  assert.equal(drop([a, b], [{ ...gone[0], nodeord: 37 }]), 2); // 종점 바로 앞까지 온 것은 못 봤다
+  assert.equal(drop([{ ...a, since: 2000 }, b]), 2); // 사라진 뒤에 새로 적힌 버스
+  assert.equal(drop([a, { ...arr(150, 2), since: 500 }, b]), 2); // 사라진 버스 수만큼만 뺀다
+  assert.deepEqual(trackVanished(gone, { at: 60_000, items: [car('B', 21)] }, [car('A', 40), car('B', 22)], 90_000), []); // 다시 보인다
+  assert.equal(trackVanished([], first, [], 30_000).length, 0); // 빈 답은 믿지 않는다
+});
+
+test('종점에서 위치에 안 보이는 가까운 버스는 남기되 시간을 말하지 않는다 (2026-12-24 500번, 900번)', () => {
+  const seen = [bus(22), bus(2)];
+  // 다음 버스는 위치에 맞춘다
+  assert.deepEqual(dropPassed([arr(79, 1), arr(1980, 22)], [bus(22)], stops, 'S40', 0, true), [{ ...arr(79, 1), notime: 1 }, arr(1620, 18)]);
+  assert.deepEqual(dropPassed([arr(136, 1)], seen, stops, 'S40', 0, true), [{ ...arr(136, 1), notime: 1 }]);
+  assert.deepEqual(dropPassed([arr(136, 1)], [bus(39)], stops, 'S40', 0, true), [arr(136, 1)]); // 오고 있는 것이 보인다
+  assert.deepEqual(dropPassed([arr(136, 1)], seen, stops, 'S40'), [arr(136, 1)]); // 오래된 위치로는 바꾸지 않는다
+  assert.deepEqual(dropPassed([arr(136, 1)], [bus(2)], stops, 'S20', 0, true), [arr(136, 1)]); // 종점이 아니다
+  assert.deepEqual(dropPassed([arr(900, 9)], seen, stops, 'S40', 0, true), [arr(900, 9)]); // 멀다
+});
+
+test('적힌 시간은 멀어도 위치로 보아 가까워진 노선은 가까운 노선으로 묻는다 (2026-12-24 6번: 574초/8전, 버스는 5전)', () => {
+  const list = [{ ...arr(574, 8), since: 0 }];
+  assert.deepEqual(nearRoutes(list), []);
+  assert.deepEqual(nearRoutes(dropPassed(list, [bus(35)], stops, 'S40', 100_000)), ['R']);
+  assert.deepEqual(nearRoutes([{ ...arr(426, 5), since: 0 }].map((a) => withoutSince(a, 104_000))), ['R']); // 11번
 });
 
 test('지나간 버스가 보이지 않으면 빼지 않는다', () => {

@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { SharedCache, type Result } from './cache.ts';
 import { CITIES, KINDS, pick, type Kind } from './kinds.ts';
-import { dropPassed, markNoTime, markSince, nearRoutes, tooFast, unlistedBuses, withoutSince } from './passed.ts';
+import { type Vanished, dropPassed, markNoTime, markSince, nearRoutes, tooFast, unlistedBuses, trackVanished, withoutSince } from './passed.ts';
 import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
 import { RouteIndex } from './route-index.ts';
@@ -19,17 +19,17 @@ const DAILY_BUDGET = 9500;
 /** 이만큼 쓴 뒤에는 다시 묻기·겹쳐 묻기를 멈춘다. 공공데이터 서버가 오래 아픈 날에도 저녁까지 한 번씩은 물을 수 있게 남긴다. */
 const RETRY_BUDGET = 7000;
 /** 지나간 버스를 가려내려고 버스 위치를 묻는 것은 이만큼까지만. 노선 화면이 쓸 몫을 남긴다. */
-const VERIFY_BUDGET = 7000;
+const VERIFY_BUDGET = 8500;
 /** 지나간 버스를 가려낼 때 쓰는 위치는 노선 화면보다 조금 더 오래된 것도 괜찮다 */
 const VERIFY_LOCATION = { fresh: 25, stale: 60 };
 /** 7분보다 멀리 있는 버스의 노선은 위치를 덜 자주 묻고, 하루 사용량이 이만큼이면 멈춘다 */
 const FAR_LOCATION = { fresh: 90, stale: 180 };
-const FAR_BUDGET = 6000;
+const FAR_BUDGET = 7500;
 /** 정류장 하나에 답하면서 위치를 물을 먼 노선 수, 동시에 묻는 수 (한꺼번에 많이 물으면 TAGO가 거절한다) */
 const MAX_FAR_ROUTES = 12;
 const AT_ONCE = 4;
 /** 도착 정보에 없는 노선의 버스를 위치에서 찾는 것은 하루 사용량이 이만큼일 때까지 */
-const UNLISTED_BUDGET = 5000;
+const UNLISTED_BUDGET = 6500;
 /** 버스 위치를 이만큼만 기다린다. 늦으면 도착 정보를 그대로 준다. */
 const VERIFY_WAIT_MS = 5000;
 /** 갖고 있던 도착 정보는 이미 지나간 버스를 담고 있기 쉽다. 가까운 버스의 위치를 이만큼은 기다려 맞춘 뒤 보여준다. */
@@ -65,6 +65,8 @@ export class BusHub extends DurableObject<Env> {
   private urgentLoads = 0;
   /** 정류장마다 버스 위치를 묻는 중인 일 */
   private asking = new Map<string, Promise<void>>();
+  /** 노선마다 위치에서 사라진 버스. 잊어버려도 버스를 빼지 않을 뿐이라 저장하지 않는다. */
+  private vanished = new Map<string, Vanished[]>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -128,8 +130,14 @@ export class BusHub extends DurableObject<Env> {
       }).finally(() => { if (cold) this.urgentLoads--; });
       if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
       const picked = pick(items, kind.fields);
-      if (name !== 'arrivals') return JSON.stringify(picked);
       const before = this.cache.last(key);
+      if (name === 'buses') {
+        const route = `${city}:${id}`;
+        const gone = trackVanished(this.vanished.get(route) ?? [], before && { at: before.at, items: JSON.parse(before.json) }, picked, Date.now());
+        if (gone.length > 0) this.vanished.set(route, gone);
+        else this.vanished.delete(route);
+      }
+      if (name !== 'arrivals') return JSON.stringify(picked);
       return JSON.stringify(markSince(picked, before && { at: before.at, items: JSON.parse(before.json) }, Date.now()));
     });
   }
@@ -210,7 +218,11 @@ export class BusHub extends DurableObject<Env> {
     const saved = (route: string, busAge: number) => this.savedBuses(city, route, busAge);
     if (wait) {
       // 늦으면 받은 것만으로 답하고, 나머지는 뒤에서 받아 다음 답에 쓴다
-      const all = (this.asking.get(`${city}:${node}`) ?? Promise.resolve()).then(() => this.askLocations(queue, city, node, apiKey));
+      // 가까운 노선은 앞서 묻던 먼 노선들이 끝나기를 기다리지 않는다
+      const all = Promise.all([
+        this.locateAll(queue.filter((q) => q.age === VERIFY_LOCATION), city, apiKey),
+        (this.asking.get(`${city}:${node}`) ?? Promise.resolve()).then(() => this.askLocations(queue, city, node, apiKey)),
+      ]);
       this.ctx.waitUntil(all);
       await Promise.race([all, new Promise((done) => setTimeout(done, VERIFY_WAIT_MS))]);
     } else {
@@ -232,7 +244,7 @@ export class BusHub extends DurableObject<Env> {
     for (const k of known) {
       if (!k) continue;
       const mine = items.filter((a) => a.routeid === k.route);
-      const right = dropPassed(mine, JSON.parse(k.buses), JSON.parse(k.stops), node, at, !!saved(k.route, VERIFY_LOCATION.stale));
+      const right = dropPassed(mine, JSON.parse(k.buses), JSON.parse(k.stops), node, at, !!saved(k.route, VERIFY_LOCATION.stale), this.vanished.get(`${city}:${k.route}`));
       items = items.filter((a) => a.routeid !== k.route);
       done.push(...right);
       // 적혀 있던 버스가 다 지나갔으면 그다음 버스를 위치에서 찾는다
@@ -261,7 +273,14 @@ export class BusHub extends DurableObject<Env> {
 
   /** 도착 정보를 맞추려고 버스 위치를 물어볼 노선들 (급한 순) */
   private toVerify(items: Item[], city: string, node: string) {
-    const routes = nearRoutes(items);
+    // TAGO가 같은 답을 되풀이하는 동안에도 버스는 가까워진다. 적힌 시간만 보면 이미 가까운 버스를 멀다고 잘못 안다
+    // (2026-12-24 6번: 574초/8전이라고 적혀 있었지만 3정류장 앞).
+    const soon = [...new Set(items.map((a) => String(a.routeid)))].flatMap((route) => {
+      const mine = items.filter((a) => a.routeid === route);
+      const k = this.savedBuses(city, route, KINDS.arrivals.stale);
+      return k ? dropPassed(mine, JSON.parse(k.buses), JSON.parse(k.stops), node, Date.now()) : mine.map((a) => withoutSince(a, Date.now()));
+    });
+    const routes = nearRoutes([...items, ...soon]);
     const canAsk = this.used('location') < VERIFY_BUDGET && this.used('route') < VERIFY_BUDGET;
     // 먼 버스도 정류장 수가 몇 분씩 늦어서 노선 화면과 달라 보인다. 가까운 노선 다음에 덜 자주 묻는다.
     const byTime = [...items].sort((a, b) => Number(a.arrtime) - Number(b.arrtime)).map((a) => String(a.routeid));
@@ -292,15 +311,17 @@ export class BusHub extends DurableObject<Env> {
     const key = `${city}:${node}`;
     const running = this.asking.get(key);
     if (running) return running;
-    const left = [...queue];
-    const ask = async () => {
-      for (let q = left.shift(); q; q = left.shift()) {
-        await this.locate(q, city, apiKey);
-      }
-    };
-    const all = Promise.all(Array.from({ length: AT_ONCE }, ask)).then(() => { this.asking.delete(key); });
+    const all = this.locateAll(queue, city, apiKey).then(() => { this.asking.delete(key); });
     this.asking.set(key, all);
     return all;
+  }
+
+  /** 앞에서부터 몇 개씩 묻는다 */
+  private async locateAll(queue: Verify[], city: string, apiKey: string): Promise<void> {
+    const left = [...queue];
+    await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+      for (let q = left.shift(); q; q = left.shift()) await this.locate(q, city, apiKey);
+    }));
   }
 
   private count(what: string): void {
