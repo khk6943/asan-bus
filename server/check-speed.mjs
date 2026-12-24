@@ -15,7 +15,10 @@ const cities = ['34040', '34010'];
 const picked = [];
 for (const city of cities) {
   const stops = (await get(`stops?city=${city}`)).items;
-  for (let i = 0; i < 8; i++) picked.push({ city, node: stops[Math.floor(Math.random() * stops.length)].nodeid });
+  // 뒤에 다시 열어 볼 곳은 버스가 많은 정류장으로 고른다
+  const busy = stops.filter((s) => /터미널|온양온천역|천안역|두정역|시청/.test(s.nodenm));
+  const any = (list) => list.splice(Math.floor(Math.random() * list.length), 1)[0].nodeid;
+  for (let i = 0; i < 4; i++) picked.push({ city, node: any(stops) }, { city, node: any(busy) });
 }
 // 뒤의 절반은 나중에 다시 열어 볼 정류장이다. 앱처럼 열어서(quiet 없이) 미리 받게 한다.
 const later = picked.filter((_, i) => i % 2);
