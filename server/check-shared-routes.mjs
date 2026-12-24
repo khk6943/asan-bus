@@ -2,7 +2,7 @@
 // 1) 두 도시의 정류장 순서가 같은지, 앱이 같은 정류장으로 묶는지 (위치 호출 없음)
 // 2) 같은 차가 양쪽에 두 번 나오는지, 오는 버스가 정류장 화면에서 빠지는지 (위치 호출은 노선과 정류장 수만큼만)
 // 사용: SERVER=https://... ROUTES=20 PLACES=5 node check-shared-routes.mjs
-const get = async (path, tries = 2) => {
+const get = async (path, tries = 3) => {
   const r = await fetch(`${process.env.SERVER}/v1/${path}`, { signal: AbortSignal.timeout(50000) });
   const j = await r.json();
   if (r.ok) return j;
@@ -56,6 +56,7 @@ await each(shared, 3, async (s) => {
       l.routes.add(String(s.a.routeno)); loose.set(n.nodeid, l);
     }
   }
+  console.log(`  ${s.a.routeno} (${s.k}) ${x[0]?.nodenm} ${x[0]?.nodeid}/${y[0]?.nodeid} → ${x.at(-1)?.nodenm} ${x.at(-1)?.nodeid}/${y.at(-1)?.nodeid}`);
   if (x.length !== y.length || moved || far) console.log(`  ${s.a.routeno} (${s.k}) 정류장 아산 ${x.length} 천안 ${y.length}, 순번이 다른 곳 ${moved}, 앱이 못 묶는 곳 ${far}`);
 });
 console.log(`${clock()} 같은 노선의 같은 정류장인데 앱이 못 묶는 곳 ${loose.size}곳`);
