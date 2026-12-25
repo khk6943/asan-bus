@@ -56,7 +56,13 @@ const ORIGIN_SPARE = 180;
 const tooSlow = (a: Item) => num(a.arrtime) > num(a.arrprevstationcnt) * ORIGIN_MAX_PACE + ORIGIN_SPARE;
 
 /** 기점에 있는 버스라면 믿을 수 없는 시간 */
-export const oddTime = (a: Item) => tooFast(a) || tooSlow(a);
+const oddTime = (a: Item) => tooFast(a) || tooSlow(a);
+/** 같은 노선에서 더 앞에 있는 버스보다 먼저 온다는 버스 (2026-12-25 13번: 15정류장 앞은 1652초, 기점인 25정류장 앞은 1010초) */
+const overtakes = (a: Item, all: Item[]) =>
+  all.some((b) => b.routeid === a.routeid && num(b.arrprevstationcnt) < num(a.arrprevstationcnt) && num(b.arrtime) > num(a.arrtime));
+
+/** 기점에 있는지 확인해야 할 만큼 시간이 이상한 노선들 */
+export const oddRoutes = (items: Item[]) => new Set(items.filter((a) => oddTime(a) || overtakes(a, items)).map((a) => String(a.routeid)));
 
 /**
  * 기점에 있는 버스에는 TAGO가 거리와 상관없이 820초쯤을 준다. 25정류장 앞에서도 13분이라고 했다가 떠나면 30분으로 바뀐다
@@ -68,7 +74,7 @@ export function markNoTime(arrivals: Item[], stops: Item[], node: string): Item[
   const here = stops.filter((s) => s.nodeid === node).map((s) => num(s.nodeord));
   return arrivals.map((a) => {
     const away = num(a.arrprevstationcnt);
-    const wrong = away > 0 && here.some((o) => o - away === origin) && oddTime(a);
+    const wrong = away > 0 && here.some((o) => o - away === origin) && (oddTime(a) || overtakes(a, arrivals));
     return wrong ? { ...a, notime: 1 } : a;
   });
 }
@@ -165,16 +171,23 @@ export function dropPassed(arrivals: Item[], buses: Item[], stops: Item[], node:
       return { ...rest, arrprevstationcnt: n, arrtime: Math.round((num(like.arrtime) * n) / Math.max(1, num(like.arrprevstationcnt))), since: at };
     });
   }
-  if (kept.length !== coming.length) return [...unsure, ...plain(kept)];
+  // 도착 정보에 없는 버스가 더 있으면, 적힌 버스마다 적힌 거리보다 멀지 않은 가운데 가장 먼 버스로 본다
+  const matched: number[] = [];
+  for (let i = kept.length - 1, j = coming.length - 1; i >= 0; i--, j--) {
+    while (j >= 0 && coming[j] > num(kept[i].arrprevstationcnt) + LAG_STOPS) j--;
+    if (j < 0) break;
+    matched.unshift(coming[j]);
+  }
+  if (kept.length > coming.length || matched.length !== kept.length) return [...unsure, ...plain(kept)];
   return [...unsure, ...kept.map((a, i) => {
     const said = num(a.arrprevstationcnt);
     const time = num(a.arrtime);
     // 지난 시간만큼 줄이되, 지금 있는 정류장과 그다음 정류장 사이에서 걸릴 시간을 벗어나지 않게 한다.
     // 그래야 기점에 서 있는 버스가 시간만 흘러 "곧 도착"이 되지 않는다.
     const from = (left: number) => (said > 0 ? Math.min(time, (time * left) / said) : time);
-    const arrtime = Math.max(MIN_SEC, from(coming[i] - 1), Math.min(from(coming[i]), num(withoutSince(a, at).arrtime)));
+    const arrtime = Math.max(MIN_SEC, from(matched[i] - 1), Math.min(from(matched[i]), num(withoutSince(a, at).arrtime)));
     const { since, ...rest } = a;
-    return { ...rest, arrprevstationcnt: Math.min(said, coming[i]), arrtime: Math.round(time > 0 ? Math.min(time, arrtime) : arrtime) };
+    return { ...rest, arrprevstationcnt: Math.min(said, matched[i]), arrtime: Math.round(time > 0 ? Math.min(time, arrtime) : arrtime) };
   })];
 }
 
