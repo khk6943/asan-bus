@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../api/tago_client.dart';
 import '../config.dart';
 import '../models/models.dart';
+import 'arrival_loader.dart' show sharedRouteId;
 import 'stop_merger.dart';
 
 /// 아산·천안의 모든 정류장·노선 목록을 폰에 저장해 두고, 글자를 칠 때마다 바로 찾는다.
@@ -144,6 +145,11 @@ class SearchIndex extends ChangeNotifier {
     }
     return null;
   }
+
+  /// 두 도시를 다니는 노선(900·910번)의 다른 도시 쪽. 정류장과 순번은 같고 버스만 다르다.
+  BusRoute? otherCity(BusRoute r) => _routes
+      .where((o) => o.cityCode != r.cityCode && sharedRouteId(o.routeId) == sharedRouteId(r.routeId))
+      .firstOrNull;
 
   /// 좌표에서 [radius]m 안의 정류장, 가까운 순
   List<StopRef> nearby(double lat, double lng, {double radius = 500}) {

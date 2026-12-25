@@ -68,6 +68,19 @@ const CHEONAN_SITE = { city: 'CAB', note: '주말·공휴일에는 시간이 다
 /** 천안 학생 노선 */
 const STUDENT = { city: 'CAB' };
 
+/**
+ * 천안 학생 노선이 방학에 쉬는 기간 [첫날, 마지막 날]. 방학마다 천안시 공지를 보고 바꾼다.
+ * 2026년 겨울방학: https://pf.kakao.com/_QBxaUxl/115728478
+ */
+const BREAKS: { ids: string[]; days: [string, string][] }[] = [
+  { ids: ['285000045', '285000322'], days: [['2027-01-01', '2027-01-31'], ['2027-02-05', '2027-03-01']] }, // 91, 590
+  { ids: ['285000046'], days: [['2026-12-25', '2027-01-31'], ['2027-02-06', '2027-03-01']] }, // 92
+  { ids: ['285000047'], days: [['2026-12-25', '2027-02-01'], ['2027-02-05', '2027-03-01']] }, // 93
+  { ids: ['285000053', '285000103'], days: [['2027-01-06', '2027-03-01']] }, // 99, 166
+  { ids: ['285000049', '285000333'], days: [['2027-01-07', '2027-03-01']] }, // 95, 98
+  { ids: ['285000048', '285000050', '285000427', '285000051', '285000052'], days: [['2027-01-09', '2027-03-01']] }, // 94, 96, 97
+];
+
 const ASAN = [
   t('288000110', '1', '동아나래2차아파트', '0730* 0750*'),
   t('288001033', '심야1', '아산역', '2145 2335 0110'),
@@ -639,3 +652,37 @@ const CHEONAN = [
 ];
 
 export const TIMETABLES: Record<string, Timetable[]> = { '34040': ASAN, '34010': CHEONAN };
+
+/** 기점에서 떠난 버스가 아직 길에 있을 수 있는 시간 (분) */
+const MAX_TRIP_MIN = 150;
+const digits = (id: string) => id.replace(/^[A-Z]+/, '');
+const TIMES = new Map(Object.values(TIMETABLES).flat().map((t) => [digits(t.routeid), t.times]));
+
+/** 시간표로 보아 지금 달리는 버스가 있을 만한지. 시간표가 없으면 그렇다고 본다. minute: 한국 시각으로 자정부터 몇 분 */
+export function mayBeRunning(routeid: string, minute: number): boolean {
+  const times = TIMES.get(digits(routeid));
+  return !times || times.some((t) => (minute - (Number(t.slice(0, 2)) * 60 + Number(t.slice(3))) + 1440) % 1440 <= MAX_TRIP_MIN);
+}
+
+/**
+ * 오늘(한국 날짜 `2026-12-28`)에 맞춘 시간표. 방학이라 쉬는 노선은 시각을 비우고 언제까지 쉬는지 적는다.
+ * 앱이 하루에 한 번 받으므로, 방학 마지막 날이 토·일·공휴일이면 다음 날 첫차가 나오도록 그날부터 되돌린다.
+ */
+export function timetablesOn(city: string, today: string): Timetable[] {
+  const items = TIMETABLES[city] ?? [];
+  const weekday = new Date(today).getUTCDay();
+  const dayOff = weekday === 0 || weekday === 6 || HOLIDAYS.includes(today);
+  return items.map((item) => {
+    const range = BREAKS.find((b) => b.ids.includes(item.routeid.slice(3)))?.days
+      .find(([from, to]) => from <= today && today <= to);
+    if (!range || (today === range[1] && dayOff)) return item;
+    const [, month, day] = range[1].split('-').map(Number);
+    return {
+      routeid: item.routeid, start: item.start, checked: item.checked, times: [],
+      note: `방학이라 ${month}월 ${day}일까지 쉬어요.`,
+    };
+  });
+}
+
+/** 한국 날짜 */
+export const koreaDate = (now: number) => new Date(now + 9 * 3600_000).toISOString().slice(0, 10);

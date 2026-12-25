@@ -33,12 +33,13 @@ void main() {
     final p = req.url.path;
     final items = p.endsWith('arrivals') ? arr : p.endsWith('stop-routes') ? routes : p.endsWith('/route') ? [routes.first]
       : p.endsWith('route-stops') ? [for (var i = 1; i < 30; i++) {'nodeid': 'ASB$i', 'nodenm': '아산시평생학습관 건너', 'nodeno': 1000 + i, 'gpslati': 36.8, 'gpslong': 127.0 + i / 1000, 'nodeord': i}]
-      : p.endsWith('buses') ? [{'vehicleno': '충남70자1234', 'nodeord': 3, 'gpslati': 36.8, 'gpslong': 127.0}] : <Object>[];
+      : p.endsWith('buses') ? [{'vehicleno': '충남70자1523', 'nodeord': 1, 'gpslati': 36.8, 'gpslong': 127.0}, {'vehicleno': '충남70자1234', 'nodeord': 3, 'gpslati': 36.8, 'gpslong': 127.0}] : <Object>[];
     return http.Response.bytes(utf8.encode(jsonEncode({'age': 0, 'stale': false, 'items': items})), 200);
   }));
+  final broken = TagoClient(base: 'https://s.example', httpClient: MockClient((_) async => http.Response('', 502)));
   for (final w in [320.0, 360.0]) {
     for (final scale in [1.0, 1.3, 1.6]) {
-      for (final name in ['fav', 'stop', 'route', 'table', 'search']) {
+      for (final name in ['fav', 'stop', 'route', 'route-fail', 'table', 'search']) {
           testWidgets('$name w$w x$scale', (tester) async {
           tester.view.physicalSize = Size(w, 720);
           tester.view.devicePixelRatio = 1;
@@ -56,12 +57,14 @@ void main() {
             'fav' => Scaffold(body: FavoritesScreen(api: api)),
             'stop' => StopScreen(stop: const MergedStop([s, s2]), api: api),
             'route' => RouteScreen(route: r, api: api, highlightNodeIds: const {'ASB1'}),
+            'route-fail' => RouteScreen(route: r, api: broken, highlightNodeIds: const {'ASB1'}),
             'table' => TimetableScreen(route: r, table: table),
             _ => SearchScreen(api: api),
           };
           await tester.pumpWidget(MaterialApp(theme: buildLightTheme(), home: page));
           await tester.pump(const Duration(milliseconds: 100));
           await tester.pump(const Duration(milliseconds: 100));
+          if (name == 'route-fail') await tester.pump(const Duration(seconds: 2)); // 다시 물어도 못 받은 뒤
           if (name == 'search') { await tester.enterText(find.byType(TextField), '1'); await tester.pump(const Duration(seconds: 1)); }
           await tester.pumpWidget(const SizedBox());
           await tester.pump(const Duration(seconds: 1));

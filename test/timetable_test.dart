@@ -35,6 +35,16 @@ void main() {
     expect(t.justLeft(DateTime.utc(2026, 12, 22, 9, 30), holidays), isNull);
   });
 
+  test('달리는 버스가 있을 만한지: 떠난 지 2시간 반까지', () {
+    bool at(int h, int m, [List<String> times = const ['07:35', '08:20']]) =>
+        Timetable(routeId: 'R', start: '', checked: '', times: times).mayBeRunning(DateTime.utc(2026, 12, 22, h, m));
+    expect(at(7, 34), isFalse);
+    expect(at(7, 35), isTrue);
+    expect(at(10, 50), isTrue);
+    expect(at(10, 51), isFalse);
+    expect(at(0, 30, const ['23:00']), isTrue); // 자정을 넘겨 달리는 버스
+  });
+
   test('첫차·막차: 자정을 넘기는 버스는 전날 밤에 이어서 센다', () {
     Timetable of(List<String> times) => Timetable(routeId: 'R', start: '', checked: '', times: times);
     expect(t.span, (first: '07:35', last: '08:20'));

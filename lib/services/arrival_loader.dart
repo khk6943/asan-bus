@@ -97,7 +97,9 @@ Future<void> refreshStopArrivals(TagoClient api, StopRef s, {void Function()? on
   }
   void keep(ArrivalSnapshot snapshot) {
     final old = ArrivalCache.get(s);
-    if (old == null || snapshot.at.isAfter(old.at)) ArrivalCache.put(s, snapshot);
+    // 같은 도착 정보도 서버가 버스 위치에 새로 맞춰 보내므로, 받은 때가 같으면 나중 답을 쓴다.
+    // 나이는 초 단위로 반올림되어 1초쯤 어긋날 수 있다.
+    if (old == null || !snapshot.at.isBefore(old.at.subtract(const Duration(milliseconds: 1500)))) ArrivalCache.put(s, snapshot);
     onUpdate?.call();
   }
 
@@ -122,20 +124,26 @@ void prefetchArrivals(TagoClient api, Iterable<MergedStop> stops) {
   }
 }
 
+/// 먼저 오는 순. 시간을 모르는 버스는 뒤로.
+int _bySoonest(Arrival a, Arrival b) {
+  if (a.noTime != b.noTime) return a.noTime ? 1 : -1;
+  return a.noTime ? a.stopsAway.compareTo(b.stopsAway) : a.arrTimeSec.compareTo(b.arrTimeSec);
+}
+
 List<RouteArrivals> groupArrivals(Iterable<Arrival> arrivals) {
+  // 두 도시를 다니는 노선은 아산 데이터에 아산 회사 버스만, 천안 데이터에 천안 회사 버스만 나온다
+  // (900·910번, 2026-12-23 확인). 그래서 양쪽을 합쳐야 먼저 오는 버스가 빠지지 않는다.
   final byRoute = <String, List<Arrival>>{};
   for (final a in arrivals) {
-    byRoute.putIfAbsent('${a.cityCode}:${a.routeId}', () => []).add(a);
+    final l = byRoute.putIfAbsent(sharedRouteId(a.routeId), () => []);
+    // 혹시 같은 버스가 양쪽에 나오면 한 번만
+    final twice = l.any((b) =>
+        b.cityCode != a.cityCode && b.stopsAway == a.stopsAway && (b.arrTimeSec - a.arrTimeSec).abs() < 30);
+    if (!twice) l.add(a);
   }
-  // 두 도시 데이터에 같은 노선이 있으면 버스가 더 많이 나온 쪽만
-  final shared = <String, List<Arrival>>{};
-  for (final l in byRoute.values) {
-    final id = sharedRouteId(l.first.routeId);
-    if (l.length > (shared[id]?.length ?? 0)) shared[id] = l;
-  }
-  return shared.values.map((l) {
-    l.sort((a, b) => a.arrTimeSec.compareTo(b.arrTimeSec));
+  return byRoute.values.map((l) {
+    l.sort(_bySoonest);
     return RouteArrivals(l);
   }).toList()
-    ..sort((a, b) => a.first.arrTimeSec.compareTo(b.first.arrTimeSec));
+    ..sort((a, b) => _bySoonest(a.first, b.first));
 }

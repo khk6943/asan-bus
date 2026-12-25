@@ -68,6 +68,41 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('도착 정보를 받기 전에는 출발 대기라고 하지 않고 다음 출발만 작게 알려준다', (tester) async {
+    timetables.setForTest(const [
+      Timetable(routeId: 'ASB288000238', start: '성환터미널', checked: '2026-12-22', times: ['08:50', '10:40']),
+    ]);
+    koreaNow = () => DateTime.utc(2026, 12, 24, 9, 45);
+    const stop = StopRef(cityCode: '34040', nodeId: 'T13', nodeNo: '1', name: '정류장', lat: 36.8, lng: 127.1);
+    searchIndex.setForTest(const [stop], const []);
+    final arrived = Completer<void>();
+    final api = TagoClient(
+      base: 'https://s.example',
+      httpClient: MockClient((req) async {
+        final isRoutes = req.url.path.endsWith('stop-routes');
+        if (!isRoutes) await arrived.future;
+        return http.Response.bytes(
+            utf8.encode(jsonEncode({'age': 0, 'stale': false, 'items': isRoutes ? routes : const []})), 200);
+      }),
+    );
+    await tester.pumpWidget(MaterialApp(home: StopScreen(stop: const MergedStop([stop]), api: api)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('다음 출발 10시 40분 · 앞차 08:50 출발 · 12월 22일 기준 시간표'), findsOneWidget);
+    expect(find.text('도착 정보 확인 중…'), findsNWidgets(2)); // 240번, 시간표가 없는 220번
+    expect(find.textContaining('출발 대기'), findsNothing);
+    // 첫차 전이면 달리는 버스가 있을 수 없으니 바로 알려준다
+    koreaNow = () => DateTime.utc(2026, 12, 24, 6, 0);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('08시 50분 출발 대기'), findsOneWidget);
+    koreaNow = () => DateTime.utc(2026, 12, 24, 9, 45);
+    arrived.complete();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('10시 40분 출발 대기'), findsOneWidget);
+    expect(find.text('도착 정보 확인 중…'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('오는 버스가 없어도 정류장의 모든 노선을 번호 순으로 보여준다', (tester) async {
     await open(tester, 'T1', []);
     expect(find.text('지금 오는 버스 없음'), findsNWidgets(2));
@@ -85,6 +120,29 @@ void main() {
     expect(find.text('4정류장 전'), findsOneWidget);
     expect(find.text('지금 오는 버스 없음'), findsOneWidget);
     expect(tester.getTopLeft(find.text('240')).dy, lessThan(tester.getTopLeft(find.text('220')).dy));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('"곧 도착" 대수는 목록에 "곧 도착"으로 보이는 버스 수와 같다', (tester) async {
+    await open(tester, 'T11', [
+      {'routeid': 'ASB288000238', 'routeno': 240, 'routetp': '간선버스', 'arrtime': 40, 'arrprevstationcnt': 1, 'vehicletp': ''},
+      {'routeid': 'ASB288000235', 'routeno': 220, 'routetp': '간선버스', 'arrtime': 150, 'arrprevstationcnt': 2, 'vehicletp': ''},
+    ]);
+    expect(find.text('곧 도착'), findsOneWidget);
+    expect(find.text('2분'), findsOneWidget);
+    expect(find.text('곧 도착 1대'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('시간을 믿을 수 없는 버스는 몇 정류장 전인지만 보여주고 뒤에 둔다', (tester) async {
+    await open(tester, 'T12', [
+      {'routeid': 'ASB288000238', 'routeno': 240, 'routetp': '간선버스', 'arrtime': 787, 'arrprevstationcnt': 25, 'vehicletp': '', 'notime': 1},
+      {'routeid': 'ASB288000235', 'routeno': 220, 'routetp': '간선버스', 'arrtime': 900, 'arrprevstationcnt': 9, 'vehicletp': ''},
+    ]);
+    expect(find.text('시간 확인 중'), findsOneWidget);
+    expect(find.text('25정류장 전'), findsOneWidget);
+    expect(find.text('13분'), findsNothing);
+    expect(tester.getTopLeft(find.text('220')).dy, lessThan(tester.getTopLeft(find.text('240')).dy));
     await tester.pumpWidget(const SizedBox());
   });
 

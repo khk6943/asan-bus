@@ -34,4 +34,36 @@ void main() {
     final m = StopMerger.attachCounterpart(MergedStop([asan2]), [asan1, cheonan1, cheonan2]);
     expect(m.members.map((e) => e.nodeId), ['ASB288010956', 'CAB285071625']);
   });
+
+  test('id 숫자가 같으면 좌표와 이름이 조금 달라도 묶는다 (율금리 82m)', () {
+    final a = s('34040', 'ASB285000103', '율금리', 36.90000, 127.1500);
+    final c = s('34010', 'CAB285000103', '율금리', 36.90074, 127.1500);
+    expect(StopMerger.merge([a, c]), hasLength(1));
+    expect(StopMerger.attachCounterpart(MergedStop([a]), [a, c]).members, hasLength(2));
+  });
+
+  test('id 숫자가 같은 쪽을 더 가까운 다른 정류장보다 먼저 묶는다', () {
+    final a = s('34040', 'ASB285000106', '석곡리', 36.90000, 127.1500);
+    final near = s('34010', 'CAB285009999', '석곡리', 36.90005, 127.1500);
+    final twin = s('34010', 'CAB285000106', '석곡리', 36.90020, 127.1500);
+    final m = StopMerger.merge([a, near, twin]).firstWhere((m) => m.members.length == 2);
+    expect(m.key, '34040:ASB285000106|34010:CAB285000106');
+    expect(StopMerger.attachCounterpart(MergedStop([a]), [near, twin]).members.last.nodeId, 'CAB285000106');
+    // 이미 짝이 있는 정류장을 다른 정류장에 붙이지 않는다
+    expect(StopMerger.attachCounterpart(MergedStop([near]), [a, twin]).members, hasLength(1));
+  });
+
+  test('길 건너편은 묶지 않고 같은 방향끼리 묶는다 (용정1리, 한라아파트)', () {
+    final south = s('34040', 'ASB288000940', '용정1리', 36.90000, 127.1500);
+    final north = s('34040', 'ASB288000939', '용정1리', 36.90060, 127.1500);
+    final cNorth = s('34010', 'CAB285000186', '용정1리', 36.90017, 127.1500);
+    final cSouth = s('34010', 'CAB285001106', '용정1리', 36.89980, 127.1500);
+    expect(StopMerger.merge([south, north, cNorth, cSouth]).map((m) => m.key).toSet(), {
+      '34040:ASB288000940|34010:CAB285001106',
+      '34040:ASB288000939|34010:CAB285000186',
+    });
+    final halla = s('34040', 'ASB288001059', '한라아파트', 36.9, 127.1);
+    final across = s('34010', 'CAB285001088', '한라아파트앞', 36.9001, 127.1);
+    expect(StopMerger.merge([halla, across]), hasLength(2));
+  });
 }

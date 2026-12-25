@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:asan_bus/api/tago_client.dart';
 import 'package:asan_bus/models/models.dart';
 import 'package:asan_bus/screens/route_screen.dart';
 import 'package:asan_bus/screens/timetable_screen.dart';
+import 'package:asan_bus/services/search_index.dart';
 import 'package:asan_bus/services/timetables.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -13,16 +15,18 @@ import 'package:material_ui/material_ui.dart';
 const route = BusRoute(
     cityCode: '34040', routeId: 'ASB288000002', routeNo: '100', routeType: '간선버스', startStop: '신인2통 방죽안', endStop: '송악환승센터');
 
-Future<void> open(WidgetTester tester, {List<Map<String, dynamic>>? buses}) async {
+Future<void> open(WidgetTester tester,
+    {List<Map<String, dynamic>>? buses, List<Map<String, dynamic>>? otherCityBuses, Map<String, Future<void>> slow = const {}}) async {
   final api = TagoClient(
     base: 'https://s.example',
     httpClient: MockClient((req) async {
+      await slow[req.url.path.split('/').last];
       final items = switch (req.url.path.split('/').last) {
         'route-stops' => [
             for (var i = 1; i <= 5; i++)
               {'nodeid': 'N$i', 'nodenm': '정류장 $i', 'nodeord': i, 'gpslati': 36.7 + i / 1000, 'gpslong': 127.0}
           ],
-        'buses' => buses,
+        'buses' => req.url.queryParameters['city'] == '34040' ? buses : otherCityBuses,
         _ => const <Map<String, dynamic>>[],
       };
       if (items == null) return http.Response('', 502);
@@ -64,17 +68,98 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('기점에 서 있는 버스는 운행 중이 아니라 출발 대기로 보여준다', (tester) async {
+    await open(tester, buses: [bus(1)]);
+    expect(card, findsOneWidget);
+    expect(find.text('0대 운행중 · 1대 대기'), findsOneWidget);
+    expect(find.textContaining('1234'), findsOneWidget); // 목록에는 그대로 보인다
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('떠날 시각이 막 지났으면 기점 가까이에 있을 때만 출발 대기', (tester) async {
+    koreaNow = () => DateTime.utc(2026, 12, 22, 18, 57);
+    final late = find.text('출발 대기 : 18시 55분');
+    await open(tester, buses: [{...bus(1), 'gpslati': 36.701}]); // 첫 정류장 자리
+    expect(late, findsOneWidget);
+    expect(find.text('다음 출발 18시 55분'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await open(tester, buses: [{...bus(1), 'gpslati': 36.7035}]); // 떠나서 달리는 중
+    expect(late, findsNothing);
+    expect(card, findsNothing);
+    expect(find.text('1대 운행중'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('앞차가 막 떠났으면 기점의 버스는 그다음 차', (tester) async {
+    koreaNow = () => DateTime.utc(2026, 12, 22, 18, 57);
+    await open(tester, buses: [{...bus(1), 'gpslati': 36.701}, bus(4)]);
+    expect(card, findsOneWidget);
+    expect(find.text('1대 운행중 · 1대 대기'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('버스가 모두 내 정류장을 지났으면 보여준다', (tester) async {
     await open(tester, buses: [bus(5)]);
     expect(card, findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('버스 위치를 받지 못했으면 보여주지 않는다', (tester) async {
+  testWidgets('두 도시를 다니는 노선은 두 도시의 버스를 모두 보여준다', (tester) async {
+    addTearDown(() => searchIndex.setForTest(const [], const []));
+    searchIndex.setForTest(const [], const [route, BusRoute(cityCode: '34010', routeId: 'CAB288000002', routeNo: '100')]);
+    await open(tester, buses: [], otherCityBuses: [bus(2)]);
+    expect(find.text('1대 운행중'), findsOneWidget);
+    expect(find.text('1234'), findsOneWidget);
+    expect(card, findsNothing); // 천안 버스가 오고 있다
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  // 위쪽 노선 정보에 늘 있는 줄
+  final next = find.text('다음 출발 19시 55분');
+
+  testWidgets('운행 중일 수 있으면 확인하기 전에는 출발 대기를 띄우지 않는다', (tester) async {
+    final located = Completer<void>(), listed = Completer<void>();
+    await open(tester, buses: [bus(2)], slow: {'buses': located.future, 'route-stops': listed.future});
+    expect(card, findsNothing);
+    expect(next, findsOneWidget); // 다음 출발 시각은 기다리지 않고 보인다
+    located.complete();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(card, findsNothing); // 버스가 내 정류장을 지났는지 아직 모른다
+    listed.complete();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(card, findsNothing);
+    expect(next, findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('오는 버스가 없으면 정류장 목록을 기다리지 않고 출발 대기를 띄운다', (tester) async {
+    final listed = Completer<void>();
+    await open(tester, buses: [], slow: {'route-stops': listed.future});
+    expect(card, findsOneWidget);
+    listed.complete();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(card, findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('첫차 전처럼 달리는 버스가 있을 수 없으면 바로 출발 대기를 띄운다', (tester) async {
+    koreaNow = () => DateTime.utc(2026, 12, 22, 5, 30);
+    final located = Completer<void>();
+    await open(tester, buses: [], slow: {'buses': located.future});
+    expect(find.text('출발 대기 : 06시 30분'), findsOneWidget);
+    located.complete();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('출발 대기 : 06시 30분'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('버스 위치를 받지 못했으면 출발 대기라고 하지 않는다', (tester) async {
     await open(tester);
     expect(card, findsNothing);
     await tester.pump(TagoClient.retryDelay); // 한 번 더 물어도 못 받은 뒤에도
+    await tester.pump(const Duration(milliseconds: 100));
     expect(card, findsNothing);
+    expect(next, findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

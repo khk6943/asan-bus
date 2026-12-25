@@ -41,9 +41,8 @@ class _RouteScreenState extends State<RouteScreen> {
 
   late BusRoute _route = widget.route;
   List<RouteStop>? _stops;
-  List<BusLocation> _buses = [];
-  bool _busesKnown = false; // 믿을 만한 버스 위치가 있는지
-  DateTime? _busesAt;
+  /// 도시별로 받은 버스 위치. 두 도시를 다니는 노선은 도시마다 다른 버스가 나온다.
+  final Map<String, ({List<BusLocation> buses, DateTime at})> _located = {};
   Object? _error;
   bool _loadingBuses = false;
   bool _showMap = false;
@@ -92,6 +91,7 @@ class _RouteScreenState extends State<RouteScreen> {
 
   Future<void> _load() async {
     setState(() => _error = null);
+    unawaited(_loadBuses()); // 정류장 목록을 기다리지 않고 함께 받는다
     try {
       final results = await Future.wait([
         widget.api.routeInfo(_route.cityCode, _route.routeId).catchError((_) => null),
@@ -104,41 +104,76 @@ class _RouteScreenState extends State<RouteScreen> {
         _stops = results[1] as List<RouteStop>;
       });
       _scrollToHighlight();
-      await _loadBuses();
     } catch (e) {
       if (mounted) setState(() => _error = e);
     }
   }
 
+  List<BusRoute> get _sources => [_route, ?searchIndex.otherCity(_route)];
+
+  List<BusLocation> get _buses => [for (final l in _located.values) ...l.buses];
+
+  /// 떠날 시각이 이만큼(분) 지날 때까지는 기점의 버스가 늦게 떠나는 것일 수 있다
+  static const _lateMin = 5;
+
+  /// 기점에 서서 출발을 기다리는 버스. TAGO는 이런 버스도 첫 정류장에 있는 버스로 알려준다(2026-12-24 천안 10번).
+  /// 방금 떠나 아직 두 번째 정류장에 못 간 버스도 똑같이 나오므로, 떠날 시각 바로 뒤에는 거리도 본다.
+  bool _isWaiting(BusLocation b) {
+    final origin = _stops?.firstOrNull;
+    final table = timetables.of(_route);
+    if (table == null || b.nodeOrder > (origin?.order ?? 1)) return false;
+    if (table.justLeft(koreaNow(), timetables.holidays, within: _lateMin) == null) return true;
+    return origin != null &&
+        b.lat != 0 &&
+        distanceMeters(b.lat, b.lng, origin.stop.lat, origin.stop.lng) <= 150;
+  }
+
+  /// 기점에서 다음에 떠날 버스. 떠날 시각이 막 지났는데 버스가 아직 기점에 있으면 그 시각.
+  Departure? _nextDeparture(Timetable table) {
+    final now = koreaNow();
+    final due = table.justLeft(now, timetables.holidays, within: _lateMin);
+    if (due != null && _buses.any(_isWaiting)) {
+      // 막 떠난 버스가 따로 있으면, 서 있는 버스는 그다음 차다
+      final origin = _stops?.firstOrNull?.order ?? 1;
+      final gone = _buses.any((b) => !_isWaiting(b) && b.nodeOrder <= origin + 10);
+      if (!gone) return Departure(due, now, 0, table.schoolOnly.contains(due));
+    }
+    return table.next(now, timetables.holidays);
+  }
+
+  /// `1대 운행중`, `1대 운행중 · 1대 대기`
+  String get _busCount {
+    final waiting = _buses.where(_isWaiting).length;
+    final running = _buses.length - waiting;
+    return waiting == 0 ? '$running대 운행중' : '$running대 운행중 · $waiting대 대기';
+  }
+
+  /// 믿을 만한 버스 위치가 모두 있는지
+  bool get _busesKnown => _sources.every((r) => _located.containsKey(r.cityCode));
+
   Future<void> _loadBuses() async {
     if (_loadingBuses) return;
     setState(() => _loadingBuses = true);
-    try {
-      void show(List<BusLocation> buses) {
-        if (!mounted) return;
-        setState(() {
-          _buses = buses;
-          _busesKnown = true;
-          _busesAt = DateTime.now();
-        });
-      }
+    await Future.wait(_sources.map(_locate));
+    if (!mounted) return;
+    setState(() {
+      _loadingBuses = false;
+      _elapsed = 0;
+    });
+  }
 
-      show(await widget.api.busLocations(_route.cityCode, _route.routeId, onStale: show));
+  Future<void> _locate(BusRoute r) async {
+    void show(List<BusLocation> buses) {
+      if (mounted) setState(() => _located[r.cityCode] = (buses: buses, at: DateTime.now()));
+    }
+
+    try {
+      show(await widget.api.busLocations(r.cityCode, r.routeId, onStale: show));
     } catch (_) {
       // 위치 정보는 실패해도 정류장 목록은 보여준다. 오래된 버스 위치는 지운다
-      final at = _busesAt;
+      final at = _located[r.cityCode]?.at;
       if (mounted && at != null && DateTime.now().difference(at) > const Duration(minutes: 3)) {
-        setState(() {
-          _buses = [];
-          _busesKnown = false;
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _loadingBuses = false;
-          _elapsed = 0;
-        });
+        setState(() => _located.remove(r.cityCode));
       }
     }
   }
@@ -236,21 +271,32 @@ class _RouteScreenState extends State<RouteScreen> {
         _header(),
         RefreshStrip(
           left: '경유 정류장 ${_stops?.length ?? '-'}',
-          right: _busesKnown ? '${_buses.length}대 운행중' : '버스 위치 확인 중',
+          right: _busesKnown ? _busCount : '버스 위치 확인 중',
           elapsed: _elapsed,
           period: _period,
           loading: _loadingBuses,
           color: routeColor(_route.routeType),
         ),
-        ?_departureCard(),
         Expanded(
-          child: _error != null
-              ? ErrorView(_error!, onRetry: _load)
-              : _stops == null
-                  ? const Center(child: CircularProgressIndicator())
-                  : _showMap
-                      ? _map()
-                      : _stopList(),
+          child: LayoutBuilder(
+            builder: (_, space) => Column(children: [
+              // 글자를 아주 크게 쓰는 폰에서도 목록 자리를 남긴다
+              if (_departureCard() case final card?)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: space.maxHeight * 0.6),
+                  child: SingleChildScrollView(child: card),
+                ),
+              Expanded(
+                child: _error != null
+                    ? Center(child: SingleChildScrollView(child: ErrorView(_error!, onRetry: _load)))
+                    : _stops == null
+                        ? const Center(child: CircularProgressIndicator())
+                        : _showMap
+                            ? _map()
+                            : _stopList(),
+              ),
+            ]),
+          ),
         ),
       ]),
     );
@@ -305,6 +351,9 @@ class _RouteScreenState extends State<RouteScreen> {
               (first.isNotEmpty ? '  (기점 출발)' : ''),
           style: const TextStyle(fontSize: 14, color: Colors.black87),
         ),
+        // 운행 중인 버스가 있든 없든 맞는 말이라서 늘 보여준다
+        if ((table == null ? null : _nextDeparture(table)) case final next?)
+          Text('다음 출발 ${next.label}', style: const TextStyle(fontSize: 14, color: Colors.black87)),
         if (showInterval)
           Text('배차간격 약 ${r.intervalMin}분', style: const TextStyle(fontSize: 14, color: Colors.black87)),
         const SizedBox(height: 10),
@@ -327,14 +376,22 @@ class _RouteScreenState extends State<RouteScreen> {
 
   /// 올 버스가 없으면 기점에서 언제 떠나는지 크게 보여준다.
   /// 정류장에서 들어왔으면 그 정류장을 아직 안 지난 버스만 "올 버스"로 본다.
+  /// 떴다가 사라지지 않게, 올 버스가 없다고 확인된 뒤에만 보여준다. 시간표로 보아 달리는 버스가
+  /// 있을 수 없는 때(첫차 전, 막차가 끝난 뒤)는 버스 위치를 기다리지 않는다.
   Widget? _departureCard() {
     final stops = _stops;
     final table = timetables.of(_route);
-    if (!_busesKnown || stops == null || table == null) return null;
-    final here = stops.where((s) => widget.highlightNodeIds.contains(s.stop.nodeId)).lastOrNull;
-    if (_buses.any((b) => here == null || b.nodeOrder <= here.order)) return null;
+    if (table == null) return null;
+    final fromStop = widget.highlightNodeIds.isNotEmpty;
+    final here = stops?.where((s) => widget.highlightNodeIds.contains(s.stop.nodeId)).lastOrNull;
+    // 내 정류장이 몇 번째인지 아직 모르면 버스가 지나갔는지도 모른다
+    final canTell = !fromStop || stops != null;
+    final running = _buses.where((b) => !_isWaiting(b)).toList();
+    if (canTell && running.any((b) => here == null || b.nodeOrder <= here.order)) return null;
     final now = koreaNow();
-    final next = table.next(now, timetables.holidays);
+    final sure = _busesKnown && (canTell || running.isEmpty);
+    if (!sure && (running.isNotEmpty || table.mayBeRunning(now))) return null;
+    final next = _nextDeparture(table);
     if (next == null) return null;
     final left = table.justLeft(now, timetables.holidays);
     return Container(
@@ -356,8 +413,9 @@ class _RouteScreenState extends State<RouteScreen> {
         const SizedBox(height: 4),
         Text(
           [
-            if (left != null) '앞차 $left 출발',
+            if (left != null && left != next.time) '앞차 $left 출발',
             if (next.schoolOnly) '방학에는 쉬어요',
+            if (table.note.isNotEmpty && isDayOff(next.day, timetables.holidays)) '쉬는 날은 다를 수 있어요',
             '${formatChecked(table.checked)} 기준 시간표',
           ].join(' · '),
           textAlign: TextAlign.center,

@@ -96,7 +96,7 @@ class ArrivalSnapshot {
     final passed = age.inSeconds;
     return [
       for (final a in _arrivals)
-        if (a.arrTimeSec - passed > -30) a.withArrTime(a.arrTimeSec - passed)
+        if (a.noTime || a.arrTimeSec - passed > -30) a.withArrTime(a.arrTimeSec - passed)
     ];
   }
 }
@@ -111,6 +111,9 @@ class Arrival {
   final int stopsAway;
   final bool lowFloor;
 
+  /// 공공데이터의 남은 시간을 믿을 수 없는 버스 (기점에서 막 떠났거나 떠나기 전). 몇 정류장 전인지만 보여준다.
+  final bool noTime;
+
   const Arrival({
     required this.cityCode,
     required this.routeId,
@@ -119,6 +122,7 @@ class Arrival {
     required this.arrTimeSec,
     required this.stopsAway,
     required this.lowFloor,
+    this.noTime = false,
   });
 
   Arrival withArrTime(int sec) => Arrival(
@@ -129,6 +133,7 @@ class Arrival {
         arrTimeSec: sec < 0 ? 0 : sec,
         stopsAway: stopsAway,
         lowFloor: lowFloor,
+        noTime: noTime,
       );
 
   factory Arrival.fromTago(Map<String, dynamic> j, String cityCode) => Arrival(
@@ -139,6 +144,7 @@ class Arrival {
         arrTimeSec: asInt(j['arrtime']) ?? 0,
         stopsAway: asInt(j['arrprevstationcnt']) ?? 0,
         lowFloor: asString(j['vehicletp']).contains('저상'),
+        noTime: j['notime'] != null,
       );
 }
 
@@ -269,12 +275,21 @@ class Timetable {
     return null;
   }
 
-  /// 최근 1시간 안에 떠난 시각. 아직 도착 정보에 안 잡힌 버스가 있을 수 있다.
-  String? justLeft(DateTime now, Set<String> holidays) {
+  /// 최근 [within]분 안에 떠난 시각. 아직 도착 정보에 안 잡힌 버스가 있을 수 있다.
+  String? justLeft(DateTime now, Set<String> holidays, {int within = 60}) {
     int min(String t) => int.parse(t.substring(0, 2)) * 60 + int.parse(t.substring(3));
     final at = min(_hm(now));
-    return times.where((t) => min(t) < at && at - min(t) <= 60 && _runs(t, now, holidays)).lastOrNull;
+    return times.where((t) => min(t) < at && at - min(t) <= within && _runs(t, now, holidays)).lastOrNull;
   }
+
+  /// 기점을 떠난 버스가 아직 달리고 있을 수 있는 시간(분). 서버의 MAX_TRIP_MIN과 같다.
+  static const maxTripMin = 150;
+
+  /// 시간표로 보아 지금 달리는 버스가 있을 만한지. 쉬는 날인지는 따지지 않고 넉넉하게 본다.
+  bool mayBeRunning(DateTime now) => times.any((t) {
+        final left = int.parse(t.substring(0, 2)) * 60 + int.parse(t.substring(3));
+        return (now.hour * 60 + now.minute - left) % 1440 <= maxTripMin;
+      });
 
   static String _hm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
