@@ -5,7 +5,7 @@ import { type Vanished, dropPassed, markNoTime, markSince, nearRoutes, oddTime, 
 import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
 import { RouteIndex } from './route-index.ts';
-import { HOLIDAYS, TIMETABLES, mayBeRunning } from './timetables.ts';
+import { HOLIDAYS, koreaDate, mayBeRunning, timetablesOn } from './timetables.ts';
 import { WarmStops, nextHour } from './warm.ts';
 
 interface Env {
@@ -418,7 +418,7 @@ export default {
     const name = /^\/v1\/([a-z-]+)$/.exec(url.pathname)?.[1] ?? '';
     // 시간표는 코드에 들어 있어서 TAGO에 묻지 않는다
     if (name === 'timetables' && CITIES.includes(city)) {
-      return reply({ status: 200, body: JSON.stringify({ age: 0, stale: false, holidays: HOLIDAYS, items: TIMETABLES[city] ?? [] }) });
+      return reply({ status: 200, body: JSON.stringify({ age: 0, stale: false, holidays: HOLIDAYS, items: timetablesOn(city, koreaDate(Date.now())) }) });
     }
     if (!Object.hasOwn(KINDS, name)) return reply(failure(404, '없는 주소'));
     if (!CITIES.includes(city)) return reply(failure(400, 'city가 잘못됨'));
