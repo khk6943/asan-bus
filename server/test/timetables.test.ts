@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { HOLIDAYS, TIMETABLES, mayBeRunning } from '../src/timetables.ts';
+import { HOLIDAYS, TIMETABLES, koreaDate, mayBeRunning, timetablesOn } from '../src/timetables.ts';
 
 const asan = (id: string) => TIMETABLES['34040'].find((t) => t.routeid === `ASB${id}`)!;
 
@@ -47,4 +47,27 @@ test('두 도시 시간표에 같은 노선이 겹치지 않는다', () => {
 
 test('공휴일은 날짜순이고 겹치지 않는다', () => {
   assert.deepEqual(HOLIDAYS, [...new Set(HOLIDAYS)].sort());
+});
+
+test('방학에 쉬는 학생 노선은 그 기간에만 시각을 비운다', () => {
+  const on = (id: string, day: string) => timetablesOn('34010', day).find((t) => t.routeid === `CAB${id}`)!;
+  assert.deepEqual(on('285000046', '2026-12-24').times, ['06:20', '06:40']); // 92
+  assert.deepEqual(on('285000046', '2026-12-28').times, []);
+  assert.equal(on('285000046', '2026-12-28').note, '방학이라 1월 31일까지 쉬어요.');
+  assert.equal(on('285000046', '2027-01-31').times.length, 2); // 일요일: 앱에 내일 첫차가 나온다
+  assert.equal(on('285000046', '2027-02-05').times.length, 2);
+  assert.equal(on('285000046', '2027-02-08').times.length, 0);
+  assert.equal(on('285000047', '2027-02-01').times.length, 0); // 93은 월요일까지 쉰다
+  assert.equal(on('285000052', '2027-01-08').times.length, 1); // 97
+  assert.equal(on('285000052', '2027-01-11').times.length, 0);
+  // 3월 2일에는 모두 원래대로
+  assert.deepEqual(timetablesOn('34010', '2027-03-02'), TIMETABLES['34010']);
+  // 1월 중순에 쉬는 것은 학생 노선 13개 방향뿐이다
+  assert.equal(timetablesOn('34010', '2027-01-15').filter((t) => t.times.length === 0).length, 13);
+  assert.deepEqual(timetablesOn('34040', '2027-01-15'), TIMETABLES['34040']);
+});
+
+test('한국 날짜', () => {
+  assert.equal(koreaDate(Date.UTC(2026, 11, 24, 14, 59)), '2026-12-24');
+  assert.equal(koreaDate(Date.UTC(2026, 11, 24, 15, 0)), '2026-12-25');
 });
