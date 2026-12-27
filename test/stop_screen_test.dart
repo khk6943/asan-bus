@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:asan_bus/api/tago_client.dart';
 import 'package:asan_bus/models/models.dart';
 import 'package:asan_bus/screens/stop_screen.dart';
+import 'package:asan_bus/services/arrival_loader.dart';
 import 'package:asan_bus/services/search_index.dart';
 import 'package:asan_bus/services/timetables.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -198,5 +199,66 @@ void main() {
     expect(find.text('방금 받은 정보'), findsOneWidget);
     expect(find.text('11분'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  group('종합터미널: 900번 종점이 아산·천안 데이터에 다른 정류장으로 적혀 있다', () {
+    const asan = StopRef(cityCode: '34040', nodeId: 'ASB285010125', nodeNo: '2357', name: '종합터미널', lat: 36.81872, lng: 127.15602);
+    const twin = StopRef(cityCode: '34010', nodeId: 'CAB285010125', nodeNo: '2357', name: '종합터미널', lat: 36.818722, lng: 127.156019);
+    const cheonan = StopRef(cityCode: '34010', nodeId: 'CAB285010014', nodeNo: '2356', name: '종합터미널', lat: 36.818752, lng: 127.156668);
+    Map<String, dynamic> bus(String id, int no, int sec) =>
+        {'routeid': id, 'routeno': no, 'routetp': '', 'arrtime': sec, 'arrprevstationcnt': sec ~/ 60, 'vehicletp': ''};
+    final arrivals = {
+      'ASB285010125': [bus('ASB285000245', 900, 900)],
+      'CAB285010014': [bus('CAB285000245', 900, 300), bus('CAB285000099', 600, 420)],
+    };
+    const stopRoutes = {
+      'ASB285010125': [{'routeid': 'ASB285000245', 'routeno': 900}, {'routeid': 'ASB285000249', 'routeno': 910}],
+      'CAB285010014': [{'routeid': 'CAB285000245', 'routeno': 900}, {'routeid': 'CAB285000249', 'routeno': 910}, {'routeid': 'CAB285000099', 'routeno': 600}],
+    };
+    Future<void> show(WidgetTester tester, List<StopRef> members, {String? broken}) async {
+      ArrivalCache.clearForTest();
+      searchIndex.setForTest(const [asan, twin, cheonan], const []);
+      final api = TagoClient(
+        base: 'https://s.example',
+        httpClient: MockClient((req) async {
+          final node = req.url.queryParameters['node'];
+          if (req.url.path.endsWith('arrivals') && node == broken) return http.Response('{"error":"x"}', 502);
+          final items = req.url.path.endsWith('stop-routes') ? stopRoutes[node] : arrivals[node];
+          return http.Response.bytes(utf8.encode(jsonEncode({'age': 0, 'stale': false, 'items': items ?? []})), 200);
+        }),
+      );
+      await tester.pumpWidget(MaterialApp(home: StopScreen(stop: MergedStop(members), api: api)));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    testWidgets('어느 쪽을 열어도 두 회사의 900번이 함께 나온다', (tester) async {
+      for (final members in [[asan, twin], [cheonan]]) {
+        await show(tester, members);
+        expect(find.text('900'), findsOneWidget);
+        expect(find.text('5분'), findsOneWidget); // 천안 회사 버스
+        expect(find.textContaining('15분'), findsOneWidget); // 아산 회사 버스
+        expect(find.text('910'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('다른 정류장에 서는 노선은 섞이지 않는다', (tester) async {
+      await show(tester, [asan, twin]);
+      expect(find.text('600'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await show(tester, [cheonan]);
+      expect(find.text('600'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('한쪽을 못 받았으면 910번에 오는 버스가 없다고 하지 않는다', (tester) async {
+      await show(tester, [asan, twin], broken: 'CAB285010014');
+      expect(find.text('910'), findsOneWidget);
+      expect(find.text('지금 오는 버스 없음'), findsNothing);
+      await tester.pump(const Duration(seconds: 3)); // 다시 묻기가 끝날 때까지
+      expect(find.text('지금 오는 버스 없음'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }
