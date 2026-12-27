@@ -119,7 +119,7 @@ class _StopScreenState extends State<StopScreen> {
       final nearby = searchIndex.nearby(_stop.lat, _stop.lng, radius: StopMerger.sameIdMeters);
       final merged = StopMerger.attachCounterpart(_stop, nearby);
       final other = merged.members.length > 1 ? merged.members.last : null;
-      CounterpartCache.put(_stop.primary, other);
+      if (other != null || searchIndex.hasAllCities) CounterpartCache.put(_stop.primary, other);
       if (!mounted || other == null) return;
       setState(() => _stop = merged);
       // 예전 즐겨찾기를 통합 정류장으로 바꿔 둔다

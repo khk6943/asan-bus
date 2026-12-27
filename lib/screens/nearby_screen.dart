@@ -8,7 +8,6 @@ import '../models/models.dart';
 import '../services/arrival_loader.dart';
 import '../services/location.dart';
 import '../services/search_index.dart';
-import '../services/stop_merger.dart';
 import '../widgets/common.dart';
 import 'stop_screen.dart';
 
@@ -73,7 +72,7 @@ class _NearbyScreenState extends State<NearbyScreen> {
     });
     try {
       await searchIndex.ensureReady(widget.api);
-      final merged = StopMerger.merge(searchIndex.nearby(at.latitude, at.longitude))
+      final merged = searchIndex.mergeFound(searchIndex.nearby(at.latitude, at.longitude))
         ..sort((a, b) => distanceMeters(at.latitude, at.longitude, a.lat, a.lng)
             .compareTo(distanceMeters(at.latitude, at.longitude, b.lat, b.lng)));
       if (mounted) setState(() => _stops = merged);
