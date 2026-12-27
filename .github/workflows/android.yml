@@ -58,6 +58,17 @@ jobs:
           APP_KEYSTORE: ${{ runner.temp }}/app.p12
         run: flutter build apk --release --build-number=${{ github.run_number }} --dart-define=BUILD_NUMBER=${{ github.run_number }}
 
+      # 폰에서 바로 받기 쉽게, 요즘 폰(arm64)용만 담은 작은 APK
+      - name: Build 작은 APK
+        env:
+          APP_KEYSTORE: ${{ runner.temp }}/app.p12
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/app-all.apk"
+          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=BUILD_NUMBER=${{ github.run_number }}
+          mv build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/app-arm64.apk
+          mv "$RUNNER_TEMP/app-all.apk" build/app/outputs/flutter-apk/app-release.apk
+          ls -l build/app/outputs/flutter-apk
+
       # 구글 플레이에는 APK가 아니라 AAB를 올린다
       - name: Build AAB
         env:
@@ -67,9 +78,11 @@ jobs:
       - name: 서명 확인
         run: |
           tool=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          got=$("$tool" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
           want=$(echo "$CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')
-          [ "$got" = "$want" ] || { echo "::error::앱 서명이 달라요: $got"; exit 1; }
+          for f in app-release app-arm64; do
+            got=$("$tool" verify --print-certs "build/app/outputs/flutter-apk/$f.apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+            [ "$got" = "$want" ] || { echo "::error::앱 서명이 달라요: $f $got"; exit 1; }
+          done
           got=$(keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab | sed -n 's/.*SHA256: //p' | head -1)
           [ "$got" = "$CERT_SHA256" ] || { echo "::error::AAB 서명이 달라요: $got"; exit 1; }
 
@@ -81,6 +94,11 @@ jobs:
         with:
           name: asan-bus-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asan-bus-phone
+          path: build/app/outputs/flutter-apk/app-arm64.apk
 
       - uses: actions/upload-artifact@v4
         with:
