@@ -100,12 +100,18 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   @override
   void initState() {
     super.initState();
+    searchIndex.addListener(_repairFavorites);
     searchIndex.init(_api); // 검색 목록 (뒤에서)
     timetables.init(_api);
   }
 
+  void _repairFavorites() {
+    if (searchIndex.ready) favorites.repairStops(searchIndex.repair);
+  }
+
   @override
   void dispose() {
+    searchIndex.removeListener(_repairFavorites);
     _tabs.dispose();
     super.dispose();
   }

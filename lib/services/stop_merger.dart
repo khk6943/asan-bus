@@ -66,13 +66,16 @@ class StopMerger {
     }
     final list = unique.values.toList();
 
-    // 묶을 수 있는 쌍을 거리순으로
+    // 묶을 수 있는 쌍을 거리순으로. 두 도시 전체(4,700곳쯤)도 바로 끝나게, 남북으로 가까운 것끼리만 견준다
+    final byLat = List.generate(list.length, (i) => i)..sort((a, b) => list[a].lat.compareTo(list[b].lat));
+    const maxLatGap = sameIdMeters / 110000;
     final pairs = <(int, int, double)>[];
-    for (var i = 0; i < list.length; i++) {
-      for (var j = i + 1; j < list.length; j++) {
-        if (isSamePlace(list[i], list[j])) {
-          final d = distanceMeters(list[i].lat, list[i].lng, list[j].lat, list[j].lng);
-          pairs.add((i, j, _isSure(list[i], list[j]) ? -1 : d));
+    for (var x = 0; x < byLat.length; x++) {
+      for (var y = x + 1; y < byLat.length; y++) {
+        final a = list[byLat[x]], b = list[byLat[y]];
+        if (b.lat - a.lat > maxLatGap) break;
+        if (isSamePlace(a, b)) {
+          pairs.add((byLat[x], byLat[y], _isSure(a, b) ? -1 : distanceMeters(a.lat, a.lng, b.lat, b.lng)));
         }
       }
     }

@@ -51,4 +51,18 @@ void main() {
     expect(favorites.stops, hasLength(1));
     expect(favorites.routes, isEmpty);
   });
+
+  test('짝을 바로잡으면 순서를 지키고, 겹치면 하나만 남기고, 저장한다', () async {
+    SharedPreferences.setMockInitialValues({});
+    await favorites.load();
+    final wrong = MergedStop([a, c]);
+    await favorites.toggleStop(wrong);
+    await favorites.toggleStop(MergedStop([other]));
+    await favorites.repairStops((s) => identical(s, wrong) ? MergedStop([a, stop('34010', 'D')]) : s);
+    expect(favorites.stops.map((s) => s.key), ['34040:A|34010:D', '34040:B']);
+    await favorites.repairStops((_) => MergedStop([a]));
+    expect(favorites.stops, hasLength(1));
+    await favorites.load();
+    expect(favorites.stops.single.key, '34040:A');
+  });
 }
