@@ -73,10 +73,25 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     RecentSearches.load().then((r) {
       if (mounted) setState(() => _recent = r);
     });
+    searchIndex.addListener(_onIndex);
+    // 지난번에 한 도시 목록을 못 받았으면 다시 받는다
+    searchIndex.refreshIfOld(widget.api);
+  }
+
+  /// 목록을 새로 받았으면 보이던 결과도 새 목록으로 다시 찾는다
+  void _onIndex() {
+    if (searchIndex.loading || !searchIndex.ready || !_hasResults) return;
+    final q = _controller.text.trim();
+    if (q.isEmpty) return;
+    setState(() {
+      _routes = searchIndex.searchRoutes(q);
+      _stops = searchIndex.searchStops(q);
+    });
   }
 
   @override
   void dispose() {
+    searchIndex.removeListener(_onIndex);
     _debounce?.cancel();
     _tabs.dispose();
     _controller.dispose();
@@ -158,7 +173,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
       return;
     }
     if (!mounted || id != _searchId) return;
-    _onChanged(q);
+    _onChanged(_controller.text); // 기다리는 동안 글자를 더 쳤을 수 있다
     if (!live) await _remember(q);
   }
 

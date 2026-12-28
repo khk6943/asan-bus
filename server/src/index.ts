@@ -44,6 +44,8 @@ const INDEX_BUDGET = 3000;
 const INDEX_AT_ONCE = 2;
 /** 이만큼의 정류장까지는 처음부터 세 번 겹쳐 묻는다. 더 많이 한꺼번에 물으면 TAGO가 거절한다. */
 const EAGER_LOADS = 2;
+/** 노선·정류장 정보로 빈 답을 받았으면 이만큼(초)만 믿는다 */
+const EMPTY_FRESH = 600;
 /** 한 IP가 1분에 물을 수 있는 횟수. 통신사는 여러 폰이 IP를 같이 쓰므로 넉넉하게. */
 const PER_IP_PER_MINUTE = 240;
 
@@ -117,7 +119,10 @@ export class BusHub extends DurableObject<Env> {
     if (kind.id) params[kind.id[1]] = id;
     const isList = !kind.id;
     const key = `${name}:${city}:${id}`;
-    return this.cache.get(key, age, wait, async (urgent) => {
+    // 처음부터 비어 있었으면 하루 종일 비어 보이지 않게 곧 다시 묻는다
+    const empty = this.cache.last(key)?.json === '[]';
+    const keep = empty ? { fresh: Math.min(age.fresh, EMPTY_FRESH), stale: age.stale } : age;
+    return this.cache.get(key, keep, wait, async (urgent) => {
       const cold = urgent && name === 'arrivals';
       const eager = cold && this.urgentLoads < EAGER_LOADS;
       if (cold) this.urgentLoads++;
@@ -131,6 +136,8 @@ export class BusHub extends DurableObject<Env> {
       if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
       const picked = pick(items, kind.fields);
       const before = this.cache.last(key);
+      // 노선·정류장 정보가 갑자기 비면 TAGO가 잘못 준 것으로 보고, 전에 받은 것을 계속 쓴다
+      if (kind.fresh >= EMPTY_FRESH && items.length === 0 && before && before.json !== '[]') throw new TagoError('빈 목록');
       if (name === 'buses') {
         const route = `${city}:${id}`;
         const gone = trackVanished(this.vanished.get(route) ?? [], before && { at: before.at, items: JSON.parse(before.json) }, picked, Date.now());

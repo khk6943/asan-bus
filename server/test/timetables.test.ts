@@ -71,3 +71,11 @@ test('한국 날짜', () => {
   assert.equal(koreaDate(Date.UTC(2026, 11, 24, 14, 59)), '2026-12-24');
   assert.equal(koreaDate(Date.UTC(2026, 11, 24, 15, 0)), '2026-12-25');
 });
+
+test('다가오는 방학은 시각을 둔 채 쉬는 날만 알려준다', () => {
+  const on = (day: string) => timetablesOn('34010', day).find((t) => t.routeid === 'CAB285000053')!; // 99
+  assert.ok(on('2027-01-05').times.length > 0);
+  assert.deepEqual(on('2027-01-05').off, [['2027-01-06', '2027-03-01']]);
+  assert.equal(on('2027-01-06').off, undefined);
+  assert.equal(on('2027-03-02').off, undefined);
+});

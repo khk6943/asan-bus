@@ -45,11 +45,19 @@ class SearchIndex extends ChangeNotifier {
     } catch (_) {
       // 깨진 파일이면 새로 받는다
     }
-    final stale = updatedAt == null || DateTime.now().difference(updatedAt!) > maxAge;
-    if (stale) await refresh(api);
+    await refreshIfOld(api);
   }
 
   Future<void>? _refreshing;
+  DateTime? _triedAt;
+
+  /// 목록이 오래됐거나 한 도시를 못 받았으면 다시 받는다. 계속 실패해도 자주 묻지 않게 1분은 띄운다.
+  Future<void> refreshIfOld(TagoClient api) async {
+    final now = DateTime.now();
+    if (updatedAt != null && now.difference(updatedAt!) <= maxAge) return;
+    if (_triedAt != null && now.difference(_triedAt!) < const Duration(minutes: 1)) return;
+    await refresh(api);
+  }
 
   /// 목록이 아직 없으면 받을 때까지 기다린다. 못 받으면 예외.
   Future<void> ensureReady(TagoClient api) async {
@@ -62,6 +70,7 @@ class SearchIndex extends ChangeNotifier {
 
   Future<void> _refresh(TagoClient api) async {
     loading = true;
+    _triedAt = DateTime.now();
     notifyListeners();
     try {
       final stops = <StopRef>[];

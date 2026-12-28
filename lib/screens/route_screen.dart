@@ -68,11 +68,11 @@ class _RouteScreenState extends State<RouteScreen> {
       if (!isBeingViewed(context)) return;
       setState(() {});
       if (_elapsed < _period) return;
-      if (_stops != null) {
+      if (_stops?.isNotEmpty ?? false) {
         _loadBuses();
-      } else if (_error != null) {
+      } else if (_stops != null || _error != null) {
         _elapsed = 0;
-        _load(); // 정류장 목록을 못 받았으면 스스로 다시 받는다
+        _load(); // 정류장 목록을 못 받았거나 비어 있으면 스스로 다시 받는다
       }
     });
   }
@@ -219,7 +219,7 @@ class _RouteScreenState extends State<RouteScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
-          content: Text('내 위치에서 가까운 ${stops[best].stop.name} (${bestD.round()}m)'),
+          content: Text('${problem == null ? '내 위치' : '조금 전 위치'}에서 가까운 ${stops[best].stop.name} (${bestD.round()}m)'),
           duration: const Duration(seconds: 2)));
   }
 
@@ -471,6 +471,9 @@ class _RouteScreenState extends State<RouteScreen> {
                           if (s.stop.nodeNo.isNotEmpty) '[${s.stop.nodeNo}]',
                           ...here.map((b) => b.vehicleNo),
                         ].join('  '),
+                        // 기점에 버스가 여러 대 서 있어도 줄을 넘치지 않게
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, color: here.isEmpty ? Colors.grey : color),
                       ),
                     ],

@@ -36,6 +36,8 @@ export interface Timetable {
   school?: string[];
   /** 시간표 화면에 덧붙일 안내 */
   note?: string;
+  /** 앞으로 방학이라 쉬는 기간 [첫날, 마지막 날]. 앱이 방학 전날 "내일 출발"이라고 하지 않게 한다 */
+  off?: [string, string][];
 }
 
 const CHECKED = '2026-12-22';
@@ -673,9 +675,9 @@ export function timetablesOn(city: string, today: string): Timetable[] {
   const weekday = new Date(today).getUTCDay();
   const dayOff = weekday === 0 || weekday === 6 || HOLIDAYS.includes(today);
   return items.map((item) => {
-    const range = BREAKS.find((b) => b.ids.includes(item.routeid.slice(3)))?.days
-      .find(([from, to]) => from <= today && today <= to);
-    if (!range || (today === range[1] && dayOff)) return item;
+    const off = (BREAKS.find((b) => b.ids.includes(item.routeid.slice(3)))?.days ?? []).filter(([, to]) => today <= to);
+    const range = off.find(([from]) => from <= today);
+    if (!range || (today === range[1] && dayOff)) return off.length > 0 ? { ...item, off } : item;
     const [, month, day] = range[1].split('-').map(Number);
     return {
       routeid: item.routeid, start: item.start, checked: item.checked, times: [],

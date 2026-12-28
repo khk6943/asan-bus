@@ -8,6 +8,7 @@ import '../models/models.dart';
 import '../services/arrival_loader.dart';
 import '../services/location.dart';
 import '../services/search_index.dart';
+import '../services/visibility.dart';
 import '../widgets/common.dart';
 import 'stop_screen.dart';
 
@@ -16,7 +17,14 @@ import 'stop_screen.dart';
 class NearbyScreen extends StatefulWidget {
   final TagoClient api;
   final bool mapOnly;
-  const NearbyScreen({required this.api, this.mapOnly = false, super.key});
+
+  /// 이 탭이 열려 있는지
+  final bool active;
+
+  /// 이보다 오래전에 찾은 위치는 다시 화면을 볼 때 새로 찾는다. 그사이 다른 곳으로 갔을 수 있다.
+  @visibleForTesting
+  static Duration maxAge = const Duration(minutes: 3);
+  const NearbyScreen({required this.api, this.mapOnly = false, this.active = true, super.key});
 
   @override
   State<NearbyScreen> createState() => _NearbyScreenState();
@@ -31,6 +39,12 @@ class _NearbyScreenState extends State<NearbyScreen> {
   bool _loading = false;
   bool _locating = false;
   bool _moved = false;
+
+  /// 위치를 찾은 뒤에 사용자가 지도를 옮겼는지
+  bool _panned = false;
+
+  DateTime? _locatedAt;
+  late final AppLifecycleListener _lifecycle;
   String? _locationNote;
   MergedStop? _selected;
 
@@ -38,25 +52,50 @@ class _NearbyScreenState extends State<NearbyScreen> {
   void initState() {
     super.initState();
     _locateAndLoad();
+    _lifecycle = AppLifecycleListener(onResume: _locateIfOld);
   }
 
-  Future<void> _locateAndLoad() async {
+  @override
+  void didUpdateWidget(NearbyScreen old) {
+    super.didUpdateWidget(old);
+    if (widget.active && !old.active) _locateIfOld();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  void _locateIfOld() {
+    final at = _locatedAt;
+    if (at == null || DateTime.now().difference(at) < NearbyScreen.maxAge) return;
+    if (widget.active && isBeingViewed(context)) _locateAndLoad(auto: true);
+  }
+
+  /// [auto]: 사용자가 누르지 않았는데 다시 찾는 것. 권한을 묻지 않고, 사용자가 옮겨 둔 지도는 그대로 둔다.
+  Future<void> _locateAndLoad({bool auto = false}) async {
     if (_locating) return;
     setState(() => _locating = true);
-    final (position: pos, :problem) = await findMyLocation();
+    final (position: pos, :problem) = await findMyLocation(ask: !auto);
     if (!mounted) return;
+    _locatedAt = DateTime.now();
+    final keepMap = auto && _panned;
     setState(() {
       _locating = false;
+      if (pos != null) _me = LatLng(pos.latitude, pos.longitude);
+      if (keepMap) return;
       _locationNote = problem == null
           ? null
           : _me == null
               ? '$problem 아산시청 주변을 보여줘요'
               : '$problem 조금 전 위치 주변을 보여줘요';
-      if (pos != null) _me = LatLng(pos.latitude, pos.longitude);
-      _center = _me ?? _center;
+      _center = _me ?? const LatLng(defaultLat, defaultLng);
+      _panned = false;
     });
+    if (keepMap) return;
     try {
-      if (widget.mapOnly && pos != null) _map.move(_center, 16);
+      if (widget.mapOnly) _map.move(_center, 16);
     } catch (_) {
       // 지도가 아직 안 그려졌으면 initialCenter로 처리된다
     }
@@ -84,8 +123,10 @@ class _NearbyScreenState extends State<NearbyScreen> {
     }
   }
 
-  void _open(MergedStop s) => Navigator.push(
-      context, MaterialPageRoute(builder: (_) => StopScreen(stop: s, api: widget.api)));
+  Future<void> _open(MergedStop s) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => StopScreen(stop: s, api: widget.api)));
+    if (mounted) _locateIfOld();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -126,6 +167,7 @@ class _NearbyScreenState extends State<NearbyScreen> {
               onPositionChanged: (camera, hasGesture) {
                 if (hasGesture) {
                   _center = camera.center;
+                  _panned = true;
                   if (!_moved) setState(() => _moved = true);
                 }
               },

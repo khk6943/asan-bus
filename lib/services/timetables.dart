@@ -11,8 +11,6 @@ import 'arrival_loader.dart' show sharedRouteId;
 
 /// 기점 출발 시간표. 서버에서 하루에 한 번 받아 폰에 저장해 둔다.
 class Timetables extends ChangeNotifier {
-  static const maxAge = Duration(days: 1);
-
   Map<String, Timetable> _byRoute = {};
   Set<String> holidays = {};
   DateTime? _updatedAt;
@@ -42,7 +40,8 @@ class Timetables extends ChangeNotifier {
 
   Future<void> refreshIfOld(TagoClient api) async {
     final at = _updatedAt;
-    if (_loading || at != null && DateTime.now().difference(at) < maxAge) return;
+    // 날짜가 바뀌면 다시 받는다. 방학이 시작하거나 끝나는 날 아침에 어제 시간표를 보여주지 않기 위해서다
+    if (_loading || at != null && _koreaDay(at) == _koreaDay(DateTime.now())) return;
     _loading = true;
     try {
       final both = await Future.wait([for (final c in [City.asan, City.cheonan]) api.timetables(c.code)]);
@@ -76,6 +75,8 @@ class Timetables extends ChangeNotifier {
 }
 
 final timetables = Timetables();
+
+String _koreaDay(DateTime t) => t.toUtc().add(const Duration(hours: 9)).toIso8601String().substring(0, 10);
 
 /// 폰의 시간대와 상관없이 한국 시각
 DateTime realKoreaNow() => DateTime.now().toUtc().add(const Duration(hours: 9));

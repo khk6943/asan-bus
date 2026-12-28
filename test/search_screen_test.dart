@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:asan_bus/api/tago_client.dart';
 import 'package:asan_bus/models/models.dart';
 import 'package:asan_bus/screens/search_screen.dart';
@@ -44,6 +46,30 @@ void main() {
     await tester.enterText(find.byType(TextField), '심야');
     await tester.pumpAndSettle();
     expect(find.text('심야1'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('한 도시 목록을 못 받았으면 검색을 열 때 다시 받아 결과에 넣는다', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    const asan = StopRef(cityCode: '34040', nodeId: 'N1', nodeNo: '1', name: '온양온천역', lat: 36.7, lng: 127);
+    searchIndex.setForTest(const [asan], const []);
+    searchIndex.updatedAt = DateTime(2020); // 일부만 받으면 오래된 것으로 표시된다
+    final api = TagoClient(
+      base: 'https://s.example',
+      httpClient: MockClient((req) async {
+        final items = !req.url.path.endsWith('/stops')
+            ? const []
+            : req.url.queryParameters['city'] == '34040'
+                ? [{'nodeid': 'N1', 'nodenm': '온양온천역', 'gpslati': 36.7, 'gpslong': 127}]
+                : [{'nodeid': 'N2', 'nodenm': '두정역', 'gpslati': 36.8, 'gpslong': 127.1}];
+        return http.Response.bytes(utf8.encode(jsonEncode({'age': 0, 'stale': false, 'items': items})), 200);
+      }),
+    );
+    await tester.pumpWidget(MaterialApp(home: SearchScreen(api: api)));
+    await tester.enterText(find.byType(TextField), '두정');
+    await tester.pumpAndSettle();
+    expect(find.text('검색 결과가 없어요'), findsNothing);
+    expect(searchIndex.hasAllCities, isTrue);
     await tester.pumpWidget(const SizedBox());
   });
 }

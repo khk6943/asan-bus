@@ -59,4 +59,15 @@ void main() {
     expect(Timetable.fromJson(c.toJson()).note, '안내');
     expect(Timetable.fromJson(t.toJson()).note, '');
   });
+
+  test('방학 전날에는 방학에 쉬는 버스를 내일 떠난다고 하지 않는다', () {
+    // 99번: 2027년 1월 6일(수)부터 쉰다
+    final table = Timetable.fromJson({
+      'routeid': 'CAB285000053', 'start': '', 'checked': '', 'times': ['07:25'], 'weekday': ['07:25'],
+      'off': [['2027-01-06', '2027-03-01']],
+    });
+    expect(table.next(DateTime.utc(2027, 1, 4, 9), const {})!.label, '내일 07시 25분');
+    expect(table.next(DateTime.utc(2027, 1, 5, 9), const {}), isNull);
+    expect(Timetable.fromJson(table.toJson()).off, table.off);
+  });
 }

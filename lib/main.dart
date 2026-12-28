@@ -96,6 +96,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   int _index = 0;
   // 내 주변 탭은 처음 열 때 위치 권한을 묻도록 늦게 만든다
   final _built = <int>{0};
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
@@ -103,6 +104,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     searchIndex.addListener(_repairFavorites);
     searchIndex.init(_api); // 검색 목록 (뒤에서)
     timetables.init(_api);
+    // 앱을 끄지 않고 며칠씩 쓰는 폰에서도 목록과 시간표가 오래되지 않게 한다
+    _lifecycle = AppLifecycleListener(onResume: () {
+      searchIndex.refreshIfOld(_api);
+      timetables.refreshIfOld(_api);
+    });
   }
 
   void _repairFavorites() {
@@ -111,6 +117,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     searchIndex.removeListener(_repairFavorites);
     _tabs.dispose();
     super.dispose();
@@ -124,8 +131,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   Widget build(BuildContext context) {
     final pages = [
       FavoritesScreen(api: _api, active: _index == 0),
-      NearbyScreen(api: _api),
-      NearbyScreen(api: _api, mapOnly: true),
+      NearbyScreen(api: _api, active: _index == 1),
+      NearbyScreen(api: _api, mapOnly: true, active: _index == 2),
     ];
     return Scaffold(
       appBar: AppBar(
