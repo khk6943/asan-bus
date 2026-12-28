@@ -217,6 +217,7 @@ class Timetable {
   final Set<String> weekdayOnly; // 토·일·공휴일에 쉬는 시각
   final Set<String> schoolOnly; // 방학에도 쉬는 시각
   final String note; // 시간표 화면에 덧붙일 안내
+  final List<(String, String)> off; // 방학이라 쉬는 기간 [첫날, 마지막 날] yyyy-MM-dd
 
   const Timetable({
     required this.routeId,
@@ -226,6 +227,7 @@ class Timetable {
     this.weekdayOnly = const {},
     this.schoolOnly = const {},
     this.note = '',
+    this.off = const [],
   });
 
   factory Timetable.fromJson(Map<String, dynamic> j) {
@@ -238,6 +240,7 @@ class Timetable {
       weekdayOnly: list('weekday').toSet(),
       schoolOnly: list('school').toSet(),
       note: asString(j['note']),
+      off: [for (final r in j['off'] as List? ?? const []) (asString((r as List)[0]), asString(r[1]))],
     );
   }
 
@@ -249,6 +252,7 @@ class Timetable {
         'weekday': weekdayOnly.toList(),
         'school': schoolOnly.toList(),
         'note': note,
+        'off': [for (final (from, to) in off) [from, to]],
       };
 
   /// 첫차·막차. 새벽 4시 전은 전날 밤에 이어서 다니는 버스로 본다.
@@ -260,7 +264,12 @@ class Timetable {
   }
 
   bool _runs(String time, DateTime day, Set<String> holidays) =>
-      !weekdayOnly.contains(time) || !isDayOff(day, holidays);
+      (!weekdayOnly.contains(time) || !isDayOff(day, holidays)) && !_isBreak(day);
+
+  bool _isBreak(DateTime day) {
+    final d = day.toIso8601String().substring(0, 10);
+    return off.any((r) => r.$1.compareTo(d) <= 0 && d.compareTo(r.$2) <= 0);
+  }
 
   /// 평일 또는 쉬는 날(토·일·공휴일) 하루의 출발 시각
   List<String> timesOn({required bool dayOff}) =>
@@ -278,11 +287,17 @@ class Timetable {
     return null;
   }
 
-  /// 최근 [within]분 안에 떠난 시각. 아직 도착 정보에 안 잡힌 버스가 있을 수 있다.
+  /// 최근 [within]분 안에 떠난 시각. 아직 도착 정보에 안 잡힌 버스가 있을 수 있다. 자정 전에 떠난 심야 버스도 본다.
   String? justLeft(DateTime now, Set<String> holidays, {int within = 60}) {
-    int min(String t) => int.parse(t.substring(0, 2)) * 60 + int.parse(t.substring(3));
-    final at = min(_hm(now));
-    return times.where((t) => min(t) < at && at - min(t) <= within && _runs(t, now, holidays)).lastOrNull;
+    final at = now.hour * 60 + now.minute;
+    int ago(String t) => (at - int.parse(t.substring(0, 2)) * 60 - int.parse(t.substring(3))) % 1440;
+    String? latest;
+    for (final t in times) {
+      final a = ago(t);
+      if (a == 0 || a > within || latest != null && ago(latest) < a) continue;
+      if (_runs(t, now.subtract(Duration(minutes: a)), holidays)) latest = t;
+    }
+    return latest;
   }
 
   /// 기점을 떠난 버스가 아직 달리고 있을 수 있는 시간(분). 서버의 MAX_TRIP_MIN과 같다.

@@ -3,6 +3,8 @@ import type { Sql } from './warm.ts';
 
 /** 노선이 서는 정류장은 거의 안 바뀐다 */
 const KEEP_MS = 7 * 24 * 3600_000;
+/** 빈 목록은 TAGO가 잘못 준 것일 수 있어서 이만큼 뒤에 다시 받는다 */
+const EMPTY_KEEP_MS = 6 * 3600_000;
 
 /**
  * 노선마다 서는 정류장을 모아 두고 거꾸로 "이 정류장에 서는 노선"을 찾는다.
@@ -18,7 +20,7 @@ export class RouteIndex {
 
   put(city: string, route: string, stops: Item[], now: number): void {
     const nodes = ` ${stops.map((s) => s.nodeid).join(' ')} `;
-    this.sql.exec('INSERT OR REPLACE INTO route_nodes (city, route, at, nodes) VALUES (?, ?, ?, ?)', city, route, now, nodes);
+    this.sql.exec('INSERT OR REPLACE INTO route_nodes (city, route, at, nodes) VALUES (?, ?, ?, ?)', city, route, stops.length > 0 ? now : now - KEEP_MS + EMPTY_KEEP_MS, nodes);
   }
 
   /** 아직 모으지 않았거나 모은 지 오래된 노선 */

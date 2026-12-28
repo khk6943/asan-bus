@@ -33,6 +33,9 @@ void main() {
     expect(t.justLeft(DateTime.utc(2026, 12, 22, 8, 0), holidays), '07:35');
     expect(t.justLeft(DateTime.utc(2026, 12, 25, 8, 0), holidays), isNull);
     expect(t.justLeft(DateTime.utc(2026, 12, 22, 9, 30), holidays), isNull);
+    const night = Timetable(routeId: 'R', start: '', checked: '', times: ['00:20', '23:35']); // 심야 버스
+    expect(night.justLeft(DateTime.utc(2026, 12, 23, 0, 10), holidays), '23:35');
+    expect(night.justLeft(DateTime.utc(2026, 12, 23, 0, 30), holidays), '00:20');
   });
 
   test('달리는 버스가 있을 만한지: 떠난 지 2시간 반까지', () {
@@ -58,5 +61,16 @@ void main() {
     });
     expect(Timetable.fromJson(c.toJson()).note, '안내');
     expect(Timetable.fromJson(t.toJson()).note, '');
+  });
+
+  test('방학 전날에는 방학에 쉬는 버스를 내일 떠난다고 하지 않는다', () {
+    // 99번: 2027년 1월 6일(수)부터 쉰다
+    final table = Timetable.fromJson({
+      'routeid': 'CAB285000053', 'start': '', 'checked': '', 'times': ['07:25'], 'weekday': ['07:25'],
+      'off': [['2027-01-06', '2027-03-01']],
+    });
+    expect(table.next(DateTime.utc(2027, 1, 4, 9), const {})!.label, '내일 07시 25분');
+    expect(table.next(DateTime.utc(2027, 1, 5, 9), const {}), isNull);
+    expect(Timetable.fromJson(table.toJson()).off, table.off);
   });
 }

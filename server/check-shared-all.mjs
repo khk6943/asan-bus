@@ -1,5 +1,5 @@
 // 아산·천안 데이터에 같이 있는 정류장 전부를 본다. 앱이 잘 묶는지, 정류장 화면과 실제 버스 위치가 맞는지.
-// 사용: SERVER=https://... STOPS=0-60:300 node check-shared-all.mjs  (STOPS: 몇 번째부터 몇 번째 앞까지. 비우면 묶인 것만 보고 위치는 묻지 않는다)
+// 사용: SERVER=https://... STOPS=0-60:300 node check-shared-all.mjs  (0-330/6:300이면 여섯 곳마다 하나씩. STOPS: 몇 번째부터 몇 번째 앞까지. 비우면 묶인 것만 보고 위치는 묻지 않는다)
 // 위치는 노선마다 45초 동안 다시 쓰고, 버스가 없는 노선은 10분 동안 다시 묻지 않는다. 콜론 뒤의 수만큼 물으면 멈춘다.
 import { readFileSync } from 'node:fs';
 
@@ -96,7 +96,8 @@ if (!process.env.STOPS) {
 // 가까운 정류장끼리 이어서 보면 같은 노선의 위치를 다시 쓸 수 있다
 pairs.sort((p, q) => Math.floor(p.a.gpslong * 100) - Math.floor(q.a.gpslong * 100) || p.a.gpslati - q.a.gpslati);
 if (process.env.STOPS) {
-  const [from, to] = process.env.STOPS.split(':')[0].split('-').map(Number);
+  const [range, step = 1] = process.env.STOPS.split(':')[0].split('/');
+  const [from, to] = range.split('-').map(Number);
   let asked = 0;
   const seen = new Map(), stopsOf = new Map();
   const busesOf = async (id, maxAge = 45_000) => {
@@ -143,7 +144,7 @@ if (process.env.STOPS) {
   };
   const why = new Map(), sum = {};
   const add = (k, n = 1) => { sum[k] = (sum[k] ?? 0) + n; };
-  const list = pairs.slice(from, to);
+  const list = pairs.slice(from, to).filter((_, i) => i % Number(step) === 0);
   console.log(`\n${clock()} ${from}~${from + list.length}번째 정류장`);
   await each(list, 2, async (p) => {
     try {

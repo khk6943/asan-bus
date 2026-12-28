@@ -43,3 +43,11 @@ test('정류장에 서는 노선: 모든 노선을 모은 뒤에만 답한다', 
   assert.equal(x.routesAt('34040', 'N2', routes), null); // 없는 정류장은 TAGO에 묻는다
   assert.deepEqual(x.missing('34040', routes, at(31, 2)), ['R1', 'R2']);
 });
+
+test('정류장에 서는 노선: 빈 목록은 6시간 뒤에 다시 받는다', () => {
+  const x = new RouteIndex(memory());
+  const routes = [{ routeid: 'R1' }];
+  x.put('34040', 'R1', [], at(24, 1));
+  assert.deepEqual(x.missing('34040', routes, at(24, 6)), []);
+  assert.deepEqual(x.missing('34040', routes, at(24, 8)), ['R1']);
+});

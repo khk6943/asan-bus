@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { SharedCache, type Result } from './cache.ts';
 import { CITIES, KINDS, pick, type Kind } from './kinds.ts';
 import { type Vanished, dropPassed, markNoTime, markSince, nearRoutes, oddRoutes, unlistedBuses, trackVanished, withoutSince } from './passed.ts';
+import { Pacer } from './pace.ts';
 import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
 import { RouteIndex } from './route-index.ts';
@@ -28,6 +29,8 @@ const FAR_BUDGET = 7500;
 /** 정류장 하나에 답하면서 위치를 물을 먼 노선 수, 동시에 묻는 수 (한꺼번에 많이 물으면 TAGO가 거절한다) */
 const MAX_FAR_ROUTES = 12;
 const AT_ONCE = 4;
+/** 버스 위치는 정류장 하나에 많게는 수십 번 묻는다. 여러 사람이 함께 열어도 1초에 10번쯤만 묻게 띄운다. */
+const LOCATION_GAP_MS = 100;
 /** 도착 정보에 없는 노선의 버스를 위치에서 찾는 것은 하루 사용량이 이만큼일 때까지 */
 const UNLISTED_BUDGET = 6500;
 /** 버스 위치를 이만큼만 기다린다. 늦으면 도착 정보를 그대로 준다. */
@@ -44,6 +47,8 @@ const INDEX_BUDGET = 3000;
 const INDEX_AT_ONCE = 2;
 /** 이만큼의 정류장까지는 처음부터 세 번 겹쳐 묻는다. 더 많이 한꺼번에 물으면 TAGO가 거절한다. */
 const EAGER_LOADS = 2;
+/** 노선·정류장 정보로 빈 답을 받았으면 이만큼(초)만 믿는다 */
+const EMPTY_FRESH = 600;
 /** 한 IP가 1분에 물을 수 있는 횟수. 통신사는 여러 폰이 IP를 같이 쓰므로 넉넉하게. */
 const PER_IP_PER_MINUTE = 240;
 
@@ -65,6 +70,10 @@ export class BusHub extends DurableObject<Env> {
   private urgentLoads = 0;
   /** 정류장마다 버스 위치를 묻는 중인 일 */
   private asking = new Map<string, Promise<void>>();
+  /** API마다 묻는 속도 */
+  private pacers: Record<Kind['api'], Pacer> = {
+    arrival: new Pacer(0), route: new Pacer(0), location: new Pacer(LOCATION_GAP_MS), stop: new Pacer(0),
+  };
   /** 노선마다 위치에서 사라진 버스. 잊어버려도 버스를 빼지 않을 뿐이라 저장하지 않는다. */
   private vanished = new Map<string, Vanished[]>();
 
@@ -117,12 +126,16 @@ export class BusHub extends DurableObject<Env> {
     if (kind.id) params[kind.id[1]] = id;
     const isList = !kind.id;
     const key = `${name}:${city}:${id}`;
-    return this.cache.get(key, age, wait, async (urgent) => {
+    // 처음부터 비어 있었으면 하루 종일 비어 보이지 않게 곧 다시 묻는다
+    const empty = this.cache.last(key)?.json === '[]';
+    const keep = empty ? { fresh: Math.min(age.fresh, EMPTY_FRESH), stale: age.stale } : age;
+    return this.cache.get(key, keep, wait, async (urgent) => {
       const cold = urgent && name === 'arrivals';
       const eager = cold && this.urgentLoads < EAGER_LOADS;
       if (cold) this.urgentLoads++;
       const items = await fetchItems(buildUrl(kind.path, params, apiKey), {
         fetch: (url, init) => fetch(url, init),
+        pacer: this.pacers[kind.api],
         spend: (extra) => this.spend(kind.api, extra ? RETRY_BUDGET : DAILY_BUDGET),
         // 전체 목록은 커서 오래 걸린다. 중복 요청 없이 기다린다.
         // 보여줄 게 없어 사용자가 기다릴 때는 더 일찍, 더 여러 번 묻는다.
@@ -131,6 +144,8 @@ export class BusHub extends DurableObject<Env> {
       if (isList && items.length === 0) throw new TagoError('목록이 비어 있음');
       const picked = pick(items, kind.fields);
       const before = this.cache.last(key);
+      // 노선·정류장 정보가 갑자기 비면 TAGO가 잘못 준 것으로 보고, 전에 받은 것을 계속 쓴다
+      if (kind.fresh >= EMPTY_FRESH && items.length === 0 && before && before.json !== '[]') throw new TagoError('빈 목록');
       if (name === 'buses') {
         const route = `${city}:${id}`;
         const gone = trackVanished(this.vanished.get(route) ?? [], before && { at: before.at, items: JSON.parse(before.json) }, picked, Date.now());
@@ -300,6 +315,8 @@ export class BusHub extends DurableObject<Env> {
 
   /** 한 노선의 버스 위치와 정류장 목록을 받아 둔다. 실패해도 넘어간다. */
   private async locate({ route, age }: Verify, city: string, apiKey: string): Promise<void> {
+    // 너무 많이 물어 쉬는 동안에는 노선 화면이 물을 몫만 남긴다. 도착 정보는 그대로 보여준다.
+    if (this.pacers.location.resting) return;
     await Promise.all([
       this.load('buses', city, route, true, apiKey, age),
       this.load('route-stops', city, route, false, apiKey),
