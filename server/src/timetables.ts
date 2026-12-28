@@ -653,12 +653,34 @@ const CHEONAN = [
   t('285000424', '999', '평택지제역', '0740 1130 1500 1900', CHEONAN_SITE),
 ];
 
+/**
+ * 날짜가 정해진 시간표 변경. 그날부터 routeid가 같은 시간표 대신 쓴다. 시행일이 지나면 위 목록에 옮겨 적고 지워도 된다.
+ * 2027-01-01 천안 6, 14, 85, 147, 530, 800번: https://pf.kakao.com/_QBxaUxl/115767309
+ */
+const JAN1 = { ...CHEONAN_SITE, checked: '2026-12-29' };
+export const CHANGES: { from: string; items: Timetable[] }[] = [
+  { from: '2027-01-01', items: [
+    t('285000412', '6', '고속터미널', '0610 0632 0649 0706 0730 0754 0818 0842 0906 0928 0950 1012 1034 1056 1118 1140 1202 1224 1246 1308 1330 1352 1415 1439 1503 1527 1552 1608 1626 1648 1710 1732 1754 1816 1838 1900 1922 1944 2006 2028 2050 2115 2145 2215', JAN1),
+    t('285000012', '14', '방아다리공원', '0600 0614 0628 0642 0656 0710 0723 0736 0749 0802 0815 0828 0841 0854 0907 0920 0935 0950 1005 1020 1035 1050 1105 1120 1135 1150 1205 1220 1235 1250 1305 1320 1335 1350 1405 1420 1435 1450 1505 1520 1535 1550 1605 1620 1634 1648 1702 1716 1730 1744 1758 1812 1826 1840 1855 1910 1925 1940 1955 2010 2025 2040 2100 2120 2140 2200 2220', JAN1),
+    t('285000013', '14', '백석대학교(운동장)', '0610 0626 0648 0710 0730 0749 0803 0822 0841 0900 0918 0931 0944 0952 1005 1013 1026 1034 1042 1050 1100 1115 1130 1145 1200 1215 1230 1245 1300 1315 1330 1345 1400 1415 1430 1445 1500 1515 1530 1545 1600 1615 1630 1645 1700 1715 1730 1745 1759 1813 1827 1841 1855 1909 1923 1937 1951 2005 2020 2035 2050 2105 2120 2135 2150 2215', JAN1),
+    t('285000403', '85', '신부동회차지', '0630 0715 0840 0940 1040 1140 1240 1340 1440 1540 1640 1740 1840 1940 2040 2135 2230', JAN1),
+    t('285000296', '147', '고속터미널', '0600 0700 0900 1020 1100 1140 1340 1620 1840 1900 1940 2025', JAN1),
+    t('285000189', '530', '종합터미널', '0600 0900 1200 1500 1800 1940', JAN1),
+    t('285000190', '530', '봉양1리', '0700 1000 1300 1600 1900 2040', JAN1),
+    t('285000326', '800', '차암2통', '0625 0650 0715 0740 0805 0830 0855 0920 0945 1010 1035 1100 1125 1150 1215 1240 1307 1334 1401 1428 1455 1522 1549 1616 1643 1715 1735 1800 1825 1850 1915 1940 2005 2030 2055 2120 2145 2210 2240', JAN1),
+  ] },
+];
+
 export const TIMETABLES: Record<string, Timetable[]> = { '34040': ASAN, '34010': CHEONAN };
 
 /** 기점에서 떠난 버스가 아직 길에 있을 수 있는 시간 (분) */
 const MAX_TRIP_MIN = 150;
 const digits = (id: string) => id.replace(/^[A-Z]+/, '');
-const TIMES = new Map(Object.values(TIMETABLES).flat().map((t) => [digits(t.routeid), t.times]));
+/** 바뀌기 전과 뒤의 시각을 모두 본다. 넉넉하게 봐도 달리는 버스를 놓치지 않으면 된다 */
+const TIMES = new Map<string, string[]>();
+for (const t of [...Object.values(TIMETABLES).flat(), ...CHANGES.flatMap((c) => c.items)]) {
+  TIMES.set(digits(t.routeid), [...(TIMES.get(digits(t.routeid)) ?? []), ...t.times]);
+}
 
 /** 시간표로 보아 지금 달리는 버스가 있을 만한지. 시간표가 없으면 그렇다고 본다. minute: 한국 시각으로 자정부터 몇 분 */
 export function mayBeRunning(routeid: string, minute: number): boolean {
@@ -674,7 +696,15 @@ export function timetablesOn(city: string, today: string): Timetable[] {
   const items = TIMETABLES[city] ?? [];
   const weekday = new Date(today).getUTCDay();
   const dayOff = weekday === 0 || weekday === 6 || HOLIDAYS.includes(today);
-  return items.map((item) => {
+  return items.map((base) => {
+    let item = base;
+    for (const { from, items: changed } of CHANGES) {
+      const next = changed.find((c) => c.routeid === base.routeid);
+      if (!next) continue;
+      if (from <= today) { item = next; continue; }
+      const [, month, day] = from.split('-').map(Number);
+      item = { ...item, note: [`${month}월 ${day}일부터 시간표가 바뀌어요.`, item.note].filter(Boolean).join(' ') };
+    }
     const off = (BREAKS.find((b) => b.ids.includes(item.routeid.slice(3)))?.days ?? []).filter(([, to]) => today <= to);
     const range = off.find(([from]) => from <= today);
     if (!range || (today === range[1] && dayOff)) return off.length > 0 ? { ...item, off } : item;
