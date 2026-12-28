@@ -44,7 +44,7 @@ for (const [city, name] of [['34040', '아산'], ['34010', '천안']]) {
   };
   show('정류장 목록이 원본과 다름', compare(stops, oStops.items, 'nodeid', ['nodenm', 'nodeno', 'gpslati', 'gpslong']));
   show('노선 목록이 원본과 다름', compare(routes, oRoutes.items, 'routeid', ['routeno', 'routetp', 'startnodenm', 'endnodenm', 'startvehicletime', 'endvehicletime']));
-  show('같은 id가 두 번', [...stops.map((s) => s.nodeid), ...routes.map((r) => r.routeid)].filter((x, i, l) => l.indexOf(x) !== i));
+  show('같은 id가 두 번', [stops.map((s) => s.nodeid), routes.map((r) => r.routeid)].flatMap((l) => l.filter((x, i) => l.indexOf(x) !== i)));
   show('좌표가 이상한 정류장', stops.filter((s) => !(s.gpslati > 36.5 && s.gpslati < 37.1 && s.gpslong > 126.7 && s.gpslong < 127.5)).map((s) => `${s.nodeid} ${s.nodenm} ${s.gpslati},${s.gpslong}`));
 
   const byId = new Map(stops.map((s) => [s.nodeid, s]));

@@ -16,7 +16,7 @@ const route = BusRoute(
     cityCode: '34040', routeId: 'ASB288000002', routeNo: '100', routeType: '간선버스', startStop: '신인2통 방죽안', endStop: '송악환승센터');
 
 Future<void> open(WidgetTester tester,
-    {List<Map<String, dynamic>>? buses, List<Map<String, dynamic>>? otherCityBuses, Map<String, Future<void>> slow = const {}}) async {
+    {BusRoute shown = route, List<Map<String, dynamic>>? buses, List<Map<String, dynamic>>? otherCityBuses, Map<String, Future<void>> slow = const {}}) async {
   final api = TagoClient(
     base: 'https://s.example',
     httpClient: MockClient((req) async {
@@ -33,7 +33,7 @@ Future<void> open(WidgetTester tester,
       return http.Response.bytes(utf8.encode(jsonEncode({'age': 0, 'stale': false, 'items': items})), 200);
     }),
   );
-  await tester.pumpWidget(MaterialApp(home: RouteScreen(route: route, api: api, highlightNodeIds: const {'N3'})));
+  await tester.pumpWidget(MaterialApp(home: RouteScreen(route: shown, api: api, highlightNodeIds: const {'N3'})));
   await tester.pump(const Duration(milliseconds: 100));
   await tester.pump(const Duration(milliseconds: 400));
 }
@@ -185,6 +185,19 @@ void main() {
     await open(tester, buses: []);
     expect(find.text('반대 방향'), findsOneWidget);
     expect(find.text('운행시간표'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('배차간격은 시간표가 없는 천안 노선에만 보여준다', (tester) async {
+    const cheonan = BusRoute(
+        cityCode: '34010', routeId: 'CAB288000002', routeNo: '900', routeType: '일반버스', startStop: '종합터미널', endStop: '고속버스터미널', intervalMin: 30);
+    await open(tester, shown: cheonan, buses: [], otherCityBuses: []);
+    expect(find.text('운행시간표'), findsOneWidget);
+    expect(find.textContaining('배차간격'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    timetables.setForTest(const []);
+    await open(tester, shown: cheonan, buses: [], otherCityBuses: []);
+    expect(find.text('배차간격 약 30분'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

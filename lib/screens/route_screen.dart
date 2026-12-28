@@ -310,10 +310,11 @@ class _RouteScreenState extends State<RouteScreen> {
     final r = _route;
     final color = routeColor(r.routeType);
     final typeLabel = r.routeType.replaceAll('버스', '');
-    // 아산 데이터의 배차간격은 실제와 맞지 않는 값이 많아서 천안만 보여준다
-    final showInterval = (r.intervalMin ?? 0) > 0 && r.cityCode == City.cheonan.code;
     final reverse = _reverse;
     final table = timetables.of(r);
+    // 아산 데이터의 배차간격은 실제와 맞지 않는 값이 많아서 천안만 보여준다.
+    // 시간표가 있으면 시간표와 다른 말을 할 수 있어서 (900번: 약 30분, 시간표로는 10~20분) 없는 노선에만 보여준다
+    final showInterval = table == null && (r.intervalMin ?? 0) > 0 && r.cityCode == City.cheonan.code;
     // 천안 쪽 TAGO의 첫차·막차는 옛날 값이 있어서 시간표가 있으면 시간표를 따른다
     final first = table?.span?.first ?? r.firstBus;
     final last = table?.span?.last ?? r.lastBus;
