@@ -22,8 +22,10 @@ class SettingsScreen extends StatelessWidget {
           leading: Icon(Icons.source_outlined),
           title: Text('정보 제공처'),
           subtitle: Text(
-            '버스 정보: 국토교통부 TAGO (공공데이터포털)\n'
+            '도착 정보: 국토교통부 TAGO (공공데이터포털 data.go.kr)\n'
+            '시간표: 아산시 버스정보시스템, 천안교통정보센터\n'
             '지도: © OpenStreetMap contributors\n\n'
+            '이 앱은 개인이 만든 앱이에요. 아산시, 천안시, 국토교통부 같은 정부 기관이 만들거나 운영하는 앱이 아니에요.\n\n'
             '같은 정류장이 아산·천안 데이터에 따로 등록된 경우 위치로 묶어서 두 도시 버스를 함께 보여줘요.',
           ),
         ),

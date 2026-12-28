@@ -45,4 +45,33 @@ void main() {
     expect(r.map((e) => e.nodeNo).toList(), ['498', '489']);
     expect(idx.nearby(36.794, 127.1038).map((e) => e.cityCode), containsAll(['34040', '34010']));
   });
+
+  group('진짜 짝이 찾은 목록에 없을 때', () {
+    // 2026-12-27 실제 응답의 호산2리. 길 양쪽 정류장의 이름이 달라 한쪽만 찾아질 수 있다
+    final here = s('34040', 'ASB288001061', '1061', '호산2리', 36.8142, 127.0795);
+    final across = s('34040', 'ASB288001062', '1062', '호산2리 건너', 36.81435, 127.0795);
+    final cheonan = s('34010', 'CAB288001062', '1062', '호산2리', 36.81437, 127.0795);
+    final index = SearchIndex()..setForTest([here, across, cheonan], const []);
+
+    test('길 건너편 정류장과 묶지 않고 진짜 짝을 붙인다', () {
+      final found = index.mergeFound([here, cheonan]);
+      expect(found.map((m) => m.members.map((e) => e.nodeId)), [
+        ['ASB288001061'],
+        ['CAB288001062', 'ASB288001062'],
+      ]);
+    });
+
+    test('길 건너편과 묶여 저장된 즐겨찾기를 바로잡는다', () {
+      expect(index.repair(MergedStop([here, cheonan])).members, [here]);
+      expect(index.repair(MergedStop([cheonan, here])).members, [cheonan, across]);
+      final right = MergedStop([cheonan, across]);
+      expect(index.repair(right), same(right));
+    });
+
+    test('한 도시 목록만 받았으면 저장된 짝을 떼지 않는다', () {
+      final half = SearchIndex()..setForTest([here, across], const []);
+      final saved = MergedStop([across, cheonan]);
+      expect(half.repair(saved), same(saved));
+    });
+  });
 }

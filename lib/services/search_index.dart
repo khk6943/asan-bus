@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../api/tago_client.dart';
 import '../config.dart';
 import '../models/models.dart';
+import 'arrival_loader.dart' show sharedRouteId;
 import 'stop_merger.dart';
 
 /// 아산·천안의 모든 정류장·노선 목록을 폰에 저장해 두고, 글자를 칠 때마다 바로 찾는다.
@@ -19,10 +20,15 @@ class SearchIndex extends ChangeNotifier {
   List<StopRef> _stops = [];
   List<BusRoute> _routes = [];
   List<String> _stopKeys = []; // 공백 뺀 이름
+  Map<String, StopRef> _byKey = {}; // "도시:id" → 정류장
+  Map<String, StopRef> _mates = {}; // "도시:id" → 다른 도시의 같은 정류장
   DateTime? updatedAt;
   bool loading = false;
 
   bool get ready => _stops.isNotEmpty;
+
+  /// 두 도시의 정류장 목록이 모두 있는지. 한쪽만 받았으면 짝이 없다고 말할 수 없다.
+  bool get hasAllCities => City.all.every((c) => _stops.any((s) => s.cityCode == c.code));
 
   Future<File> _file() async {
     final dir = await getApplicationSupportDirectory();
@@ -39,11 +45,19 @@ class SearchIndex extends ChangeNotifier {
     } catch (_) {
       // 깨진 파일이면 새로 받는다
     }
-    final stale = updatedAt == null || DateTime.now().difference(updatedAt!) > maxAge;
-    if (stale) await refresh(api);
+    await refreshIfOld(api);
   }
 
   Future<void>? _refreshing;
+  DateTime? _triedAt;
+
+  /// 목록이 오래됐거나 한 도시를 못 받았으면 다시 받는다. 계속 실패해도 자주 묻지 않게 1분은 띄운다.
+  Future<void> refreshIfOld(TagoClient api) async {
+    final now = DateTime.now();
+    if (updatedAt != null && now.difference(updatedAt!) <= maxAge) return;
+    if (_triedAt != null && now.difference(_triedAt!) < const Duration(minutes: 1)) return;
+    await refresh(api);
+  }
 
   /// 목록이 아직 없으면 받을 때까지 기다린다. 못 받으면 예외.
   Future<void> ensureReady(TagoClient api) async {
@@ -56,6 +70,7 @@ class SearchIndex extends ChangeNotifier {
 
   Future<void> _refresh(TagoClient api) async {
     loading = true;
+    _triedAt = DateTime.now();
     notifyListeners();
     try {
       final stops = <StopRef>[];
@@ -92,7 +107,39 @@ class SearchIndex extends ChangeNotifier {
     _stops = stops;
     _routes = routes;
     _stopKeys = stops.map((s) => normalize(s.name)).toList();
+    _byKey = {for (final s in stops) _key(s): s};
+    _mates = {
+      for (final m in StopMerger.merge(stops))
+        if (m.members case [final a, final b]) ...{_key(a): b, _key(b): a},
+    };
     updatedAt = at;
+  }
+
+  static String _key(StopRef s) => '${s.cityCode}:${s.nodeId}';
+
+  /// 찾은 정류장들을 묶는다. 짝은 늘 두 도시의 모든 정류장을 놓고 정한 것을 쓴다.
+  /// 찾은 것끼리만 묶으면, 진짜 짝이 목록에 없을 때 길 건너편 정류장과 묶인다.
+  List<MergedStop> mergeFound(Iterable<StopRef> found) {
+    final used = <String>{};
+    return [
+      for (final s in found)
+        if (used.add(_key(s)))
+          switch (_mates[_key(s)]) {
+            final mate? when used.add(_key(mate)) => MergedStop([s, mate]),
+            _ => MergedStop([s]),
+          },
+    ];
+  }
+
+  /// 예전에 저장한 정류장의 짝을 지금 목록에 맞춘다. 화면에 보이던 이름(첫 정류장)은 그대로 둔다.
+  /// 목록에 없는 정류장은 지금 목록으로 판단할 수 없으니 건드리지 않는다.
+  MergedStop repair(MergedStop saved) {
+    final mate = _mates[_key(saved.primary)];
+    if (mate != null) {
+      return saved.members.any((m) => _key(m) == _key(mate)) ? saved : MergedStop([saved.primary, mate]);
+    }
+    if (!hasAllCities || !saved.members.every((m) => _byKey.containsKey(_key(m)))) return saved;
+    return saved.members.length == 1 ? saved : MergedStop([saved.primary]);
   }
 
   String _encode() => jsonEncode({
@@ -145,6 +192,11 @@ class SearchIndex extends ChangeNotifier {
     return null;
   }
 
+  /// 두 도시를 다니는 노선(900·910번)의 다른 도시 쪽. 정류장과 순번은 같고 버스만 다르다.
+  BusRoute? otherCity(BusRoute r) => _routes
+      .where((o) => o.cityCode != r.cityCode && sharedRouteId(o.routeId) == sharedRouteId(r.routeId))
+      .firstOrNull;
+
   /// 좌표에서 [radius]m 안의 정류장, 가까운 순
   List<StopRef> nearby(double lat, double lng, {double radius = 500}) {
     final hits = [
@@ -176,8 +228,7 @@ class SearchIndex extends ChangeNotifier {
       final l = a.$2.name.length - b.$2.name.length;
       return l != 0 ? l : a.$2.name.compareTo(b.$2.name);
     });
-    final merged = StopMerger.merge(hits.take(limit * 2).map((h) => h.$2).toList());
-    return merged.take(limit).toList();
+    return mergeFound(hits.map((h) => h.$2)).take(limit).toList();
   }
 
   /// 버스 번호 일부로 찾는다. 같은 번호가 앞에, 그 다음 그 번호로 시작하는 것.

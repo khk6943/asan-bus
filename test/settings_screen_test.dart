@@ -12,6 +12,12 @@ void main() {
     expect(find.text('$appVersion ($buildNumber)'), findsOneWidget);
   });
 
+  testWidgets('정보 출처와 정부 기관 앱이 아니라는 안내를 보여준다 (구글 플레이 규칙)', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    expect(find.textContaining('data.go.kr'), findsOneWidget);
+    expect(find.textContaining('정부 기관이 만들거나 운영하는 앱이 아니에요'), findsOneWidget);
+  });
+
   testWidgets('설정에서 개인정보처리방침을 연다', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
     await tester.tap(find.text('개인정보처리방침'));

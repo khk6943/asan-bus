@@ -31,8 +31,8 @@ class _StopScreenState extends State<StopScreen> {
   /// 지금 알고 있는 도착 정보. 매초 다시 계산해서 남은 시간이 줄어들고, 너무 오래되면 사라진다.
   List<RouteArrivals>? _arrivals;
   Duration? _age;
-  Set<String> _knownCities = const {}; // 도착 정보를 아는 도시
-  final Set<String> _failedCities = {};
+  Set<String> _known = const {}; // 도착 정보를 아는 정류장 (StopRef.key)
+  final Set<String> _failed = {};
   Object? _error;
   bool _loading = false;
   Timer? _timer;
@@ -74,13 +74,18 @@ class _StopScreenState extends State<StopScreen> {
   /// 이 정류장에 서는 모든 노선 ("도시:노선id" → 노선)
   final Map<String, BusRoute> _routes = {};
 
-  Future<void> _loadRoutes(StopRef m) async {
+  /// 노선마다 도착 정보를 물어볼 정류장. 두 도시를 다니는 노선은 둘이다
+  final Map<String, Set<String>> _stopsOfRoute = {};
+
+  Future<void> _loadRoutes(StopRef m, Set<String>? only) async {
     try {
       final routes = StopRoutesCache.get(m) ?? await StopRoutesCache.load(widget.api, m);
       if (!mounted) return;
       setState(() {
         for (final r in routes) {
+          if (!(only?.contains(sharedRouteId(r.routeId)) ?? true)) continue;
           _routes[r.key] = r;
+          _stopsOfRoute.putIfAbsent(sharedRouteId(r.routeId), () => {}).add(m.key);
         }
       });
     } catch (_) {
@@ -92,7 +97,7 @@ class _StopScreenState extends State<StopScreen> {
     final known = knownArrivals(_stop);
     _arrivals = known?.list;
     _age = known?.age;
-    _knownCities = known?.cities ?? const {};
+    _known = known?.stops ?? const {};
   }
 
   Future<void> _init() async {
@@ -116,30 +121,32 @@ class _StopScreenState extends State<StopScreen> {
     if (CounterpartCache.has(_stop.primary)) return;
     try {
       await searchIndex.ensureReady(widget.api);
-      final nearby = searchIndex.nearby(_stop.lat, _stop.lng, radius: 50);
+      final nearby = searchIndex.nearby(_stop.lat, _stop.lng, radius: StopMerger.sameIdMeters);
       final merged = StopMerger.attachCounterpart(_stop, nearby);
       final other = merged.members.length > 1 ? merged.members.last : null;
-      CounterpartCache.put(_stop.primary, other);
+      if (other != null || searchIndex.hasAllCities) CounterpartCache.put(_stop.primary, other);
       if (!mounted || other == null) return;
+      final before = {for (final s in arrivalSources(_stop)) s.stop.key};
       setState(() => _stop = merged);
       // 예전 즐겨찾기를 통합 정류장으로 바꿔 둔다
       await favorites.upgradeStop(merged);
-      await _fetchMember(other);
+      await Future.wait(arrivalSources(merged).where((s) => !before.contains(s.stop.key)).map(_fetch));
     } catch (_) {
       // 못 찾아도 원래 정류장 정보는 보여준다
     }
   }
 
   /// 한 도시 정류장의 도착 정보를 받아서, 오는 대로 화면에 반영한다.
-  Future<bool> _fetchMember(StopRef m) async {
-    unawaited(_loadRoutes(m));
+  Future<bool> _fetch(({StopRef stop, Set<String>? only}) source) async {
+    final m = source.stop;
+    unawaited(_loadRoutes(m, source.only));
     try {
       await refreshStopArrivals(widget.api, m, onUpdate: () {
         if (!mounted) return;
         setState(() {
           _readKnown();
           _error = null;
-          _failedCities.remove(m.cityCode);
+          _failed.remove(m.key);
         });
       });
       return true;
@@ -147,7 +154,7 @@ class _StopScreenState extends State<StopScreen> {
       if (mounted) {
         setState(() {
           _error = e;
-          _failedCities.add(m.cityCode);
+          _failed.add(m.key);
         });
       }
       return false;
@@ -157,7 +164,7 @@ class _StopScreenState extends State<StopScreen> {
   Future<void> _refresh() async {
     if (_loading) return;
     setState(() => _loading = true);
-    final ok = await Future.wait(_stop.members.map(_fetchMember));
+    final ok = await Future.wait(arrivalSources(_stop).map(_fetch));
     if (!mounted) return;
     setState(() {
       _loading = false;
@@ -223,8 +230,11 @@ class _StopScreenState extends State<StopScreen> {
     );
   }
 
-  int _soonCount() =>
-      (_arrivals ?? const <RouteArrivals>[]).where((r) => r.first.arrTimeSec < 180).length;
+  /// 목록에 "곧 도착"으로 보이는 버스 수
+  int _soonCount() => (_arrivals ?? const <RouteArrivals>[])
+      .expand((r) => r.all)
+      .where(isSoon)
+      .length;
 
   Widget _header() {
     return Container(
@@ -276,7 +286,10 @@ class _StopScreenState extends State<StopScreen> {
           builder: (_) => RouteScreen(
             route: route,
             api: widget.api,
-            highlightNodeIds: _stop.members.map((m) => m.nodeId).toSet(),
+            highlightNodeIds: {
+              for (final s in arrivalSources(_stop))
+                if (s.only?.contains(sharedRouteId(route.routeId)) ?? true) s.stop.nodeId
+            },
           ),
         ),
       );
@@ -318,7 +331,7 @@ class _StopScreenState extends State<StopScreen> {
       leading: RouteNoBadge(a.routeNo, a.routeType),
       // 글자를 크게 쓰는 폰에서는 잘리지 않고 다음 줄로 넘어간다
       title: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Text(formatArrival(a.arrTimeSec, a.stopsAway),
+        Text(formatArrival(a),
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Color(0xFFD32F2F))),
         Text('${a.stopsAway}정류장 전', style: const TextStyle(fontSize: 13)),
         if (a.lowFloor) const LowFloorChip(),
@@ -329,7 +342,7 @@ class _StopScreenState extends State<StopScreen> {
           CityChip(cityName(a.cityCode)),
           Text(a.routeType),
           if (next != null)
-            Text('·  다음 ${formatArrival(next.arrTimeSec, next.stopsAway)}${next.lowFloor ? ' (저상)' : ''}'),
+            Text('·  다음 ${formatArrival(next)}${next.lowFloor ? ' (저상)' : ''}'),
         ]),
       ]),
       onTap: () => _openRoute(route ??
@@ -346,20 +359,30 @@ class _StopScreenState extends State<StopScreen> {
     final last = table?.span?.last ?? times.lastBus;
     final now = koreaNow();
     // 두 도시 가운데 한쪽만 받았으면, 못 받은 도시의 노선은 "오는 버스 없음"이라고 하지 않는다
-    final known = _knownCities.contains(r.cityCode);
-    final next = known ? table?.next(now, timetables.holidays) : null;
+    // 두 도시를 다니는 노선은 양쪽을 다 알아야 한다
+    final id = sharedRouteId(r.routeId);
+    final stops = {
+      ...?_stopsOfRoute[id],
+      for (final s in arrivalSources(_stop))
+        if (s.only?.contains(id) ?? false) s.stop.key,
+    };
+    final known = _known.containsAll(stops);
+    final next = table?.next(now, timetables.holidays);
     final left = table?.justLeft(now, timetables.holidays);
-    final status = next != null
+    final checking = stops.any((s) => _failed.contains(s) && !_known.contains(s))
+        ? '도착 정보를 받지 못했어요'
+        : '도착 정보 확인 중…';
+    // 오는 버스가 없다고 확인됐거나, 시간표로 보아 달리는 버스가 있을 수 없을 때만 "출발 대기"
+    final waiting = next != null && (known || !table!.mayBeRunning(now));
+    final status = waiting
         ? '${next.label} 출발 대기'
         : known
             ? '지금 오는 버스 없음'
-            : _failedCities.contains(r.cityCode)
-                ? '도착 정보를 받지 못했어요'
-                : '도착 정보 확인 중…';
+            : checking;
     return ListTile(
       leading: RouteNoBadge(r.routeNo, r.routeType),
       title: Text(status,
-          style: next != null
+          style: waiting
               ? const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF1565C0))
               : const TextStyle(fontSize: 15, color: Colors.black54)),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -380,9 +403,11 @@ class _StopScreenState extends State<StopScreen> {
         if (next != null)
           Text(
             [
+              if (!waiting) '다음 출발 ${next.label}',
               if (left != null) '앞차 $left 출발',
               if (next.schoolOnly) '방학에는 쉬어요',
-              '${formatChecked(table!.checked)} 기준 시간표',
+              if (table!.note.isNotEmpty && isDayOff(next.day, timetables.holidays)) '쉬는 날은 다를 수 있어요',
+              '${formatChecked(table.checked)} 기준 시간표',
             ].join(' · '),
             style: const TextStyle(fontSize: 12, color: Colors.grey),
           ),

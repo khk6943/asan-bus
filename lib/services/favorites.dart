@@ -60,6 +60,27 @@ class Favorites extends ChangeNotifier {
     await _save();
   }
 
+  /// 저장해 둔 정류장의 짝을 새로 확인한 것으로 바꾼다.
+  /// 예전 앱이 길 건너편 정류장과 묶어 저장한 것이 있으면 반대쪽 버스가 계속 섞여 나오기 때문이다.
+  Future<void> repairStops(MergedStop Function(MergedStop saved) repair) async {
+    final fixed = <MergedStop>[];
+    var changed = false;
+    for (final s in stops) {
+      final r = repair(s);
+      if (!identical(r, s)) changed = true;
+      if (fixed.any(r.isSamePlace)) {
+        changed = true;
+      } else {
+        fixed.add(r);
+      }
+    }
+    if (!changed) return;
+    stops
+      ..clear()
+      ..addAll(fixed);
+    await _save();
+  }
+
   Future<void> toggleRoute(BusRoute r) async {
     if (hasRoute(r)) {
       routes.removeWhere((f) => f.key == r.key);

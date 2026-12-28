@@ -76,13 +76,11 @@ class StopCityLine extends StatelessWidget {
       if (stop.nodeNoLabel.isNotEmpty) stop.nodeNoLabel,
       if (stop.otherNames.isNotEmpty) '(${stop.otherNames.join(', ')})',
     ].join(' · ');
-    return Row(children: [
-      for (final c in cities) ...[CityChip(c), const SizedBox(width: 4)],
+    // 글자를 크게 쓰거나 자리가 좁으면 다음 줄로 넘어간다
+    return Wrap(spacing: 4, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      for (final c in cities) CityChip(c),
       if (extra.isNotEmpty)
-        Expanded(
-          child: Text(extra,
-              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-        ),
+        Text(extra, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.grey)),
     ]);
   }
 }
@@ -115,7 +113,7 @@ class ErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Icon(Icons.error_outline, size: 40),
@@ -139,7 +137,7 @@ class EmptyView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, size: 40, color: Colors.grey),
@@ -159,9 +157,12 @@ String formatHm(String raw) {
   return '${p.substring(0, 2)}:${p.substring(2, 4)}';
 }
 
-String formatArrival(int seconds, int stopsAway) {
-  if (seconds < 60 || stopsAway <= 1 && seconds < 120) return '곧 도착';
-  return '${seconds ~/ 60}분';
+bool isSoon(Arrival a) => !a.noTime && (a.arrTimeSec < 60 || a.stopsAway <= 1 && a.arrTimeSec < 120);
+
+String formatArrival(Arrival a) {
+  if (a.noTime) return '시간 확인 중';
+  if (isSoon(a)) return '곧 도착';
+  return '${a.arrTimeSec ~/ 60}분';
 }
 
 String stopSubtitle(MergedStop s) {

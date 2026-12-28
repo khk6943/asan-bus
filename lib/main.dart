@@ -96,16 +96,29 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   int _index = 0;
   // 내 주변 탭은 처음 열 때 위치 권한을 묻도록 늦게 만든다
   final _built = <int>{0};
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    searchIndex.addListener(_repairFavorites);
     searchIndex.init(_api); // 검색 목록 (뒤에서)
     timetables.init(_api);
+    // 앱을 끄지 않고 며칠씩 쓰는 폰에서도 목록과 시간표가 오래되지 않게 한다
+    _lifecycle = AppLifecycleListener(onResume: () {
+      searchIndex.refreshIfOld(_api);
+      timetables.refreshIfOld(_api);
+    });
+  }
+
+  void _repairFavorites() {
+    if (searchIndex.ready) favorites.repairStops(searchIndex.repair);
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    searchIndex.removeListener(_repairFavorites);
     _tabs.dispose();
     super.dispose();
   }
@@ -118,16 +131,20 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   Widget build(BuildContext context) {
     final pages = [
       FavoritesScreen(api: _api, active: _index == 0),
-      NearbyScreen(api: _api),
-      NearbyScreen(api: _api, mapOnly: true),
+      NearbyScreen(api: _api, active: _index == 1),
+      NearbyScreen(api: _api, mapOnly: true, active: _index == 2),
     ];
     return Scaffold(
       appBar: AppBar(
-        title: const Row(children: [
-          Icon(Icons.directions_bus_filled),
-          SizedBox(width: 8),
-          Text('아산·천안 버스', style: TextStyle(fontWeight: FontWeight.bold)),
-        ]),
+        // 글자를 크게 쓰는 폰에서도 잘리지 않게 줄인다
+        title: const FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(children: [
+            Icon(Icons.directions_bus_filled),
+            SizedBox(width: 8),
+            Text('아산·천안 버스', style: TextStyle(fontWeight: FontWeight.bold)),
+          ]),
+        ),
         actions: [
           IconButton(tooltip: '설정', icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
         ],
@@ -138,12 +155,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             TabBar(
               controller: _tabs,
               tabs: const [
-                Tab(height: 46, child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.star_rounded, size: 18), SizedBox(width: 4), Text('즐겨찾기')])),
-                Tab(height: 46, child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.near_me, size: 18), SizedBox(width: 4), Text('내 주변')])),
-                Tab(height: 46, child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.map, size: 18), SizedBox(width: 4), Text('지도')])),
+                _TabLabel(Icons.star_rounded, '즐겨찾기'),
+                _TabLabel(Icons.near_me, '내 주변'),
+                _TabLabel(Icons.map, '지도'),
               ],
             ),
           ]),
@@ -157,4 +171,19 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       ),
     );
   }
+}
+
+class _TabLabel extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _TabLabel(this.icon, this.text);
+
+  @override
+  Widget build(BuildContext context) => Tab(
+        height: 46,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(children: [Icon(icon, size: 18), const SizedBox(width: 4), Text(text)]),
+        ),
+      );
 }

@@ -15,7 +15,7 @@ const costco = stops.filter((s) => String(s.nodeno) === '2327');
 console.log('2327:', JSON.stringify(costco));
 const start = Math.floor(Math.random() * stops.length);
 const pick = Array.from({ length: 34 }, (_, i) => stops[(start + i * 71) % stops.length]);
-const arr = (s) => get(`arrivals?city=34010&node=${s.nodeid}`);
+const arr = (s) => get(`arrivals?city=34010&node=${s.nodeid}&quiet=1`);
 const routes = (s) => get(`stop-routes?city=34010&node=${s.nodeid}`);
 const show = (label, rs) => {
   const bad = rs.filter((r) => r.status !== 200);
