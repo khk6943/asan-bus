@@ -49,6 +49,9 @@ class StopRef {
       };
 
   bool get hasCoords => lat != 0 && lng != 0;
+
+  /// `34040:ASB288002022`
+  String get key => '$cityCode:$nodeId';
 }
 
 /// 실제 한 곳에 있는 정류장. 아산·천안 데이터에 따로 있는 같은 정류장을 하나로 묶은 것.
@@ -62,7 +65,7 @@ class MergedStop {
   double get lng => primary.lng;
 
   /// 즐겨찾기 등에서 쓰는 고유 키
-  String get key => members.map((m) => '${m.cityCode}:${m.nodeId}').join('|');
+  String get key => members.map((m) => m.key).join('|');
 
   /// 같은 곳인지. 어디서 열었는지에 따라 묶인 순서나 개수가 달라도 정류장 하나만 같으면 같은 곳이다.
   bool isSamePlace(MergedStop other) =>

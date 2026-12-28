@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../api/tago_client.dart';
 import '../models/models.dart';
 
@@ -18,6 +20,9 @@ class ArrivalCache {
 
   static String _key(StopRef s) => '${s.cityCode}:${s.nodeId}';
 
+  @visibleForTesting
+  static void clearForTest() => _data.clear();
+
   static void put(StopRef s, ArrivalSnapshot snapshot) => _data[_key(s)] = snapshot;
 
   static ArrivalSnapshot? get(StopRef s) {
@@ -26,16 +31,47 @@ class ArrivalCache {
   }
 }
 
+/// 두 도시를 다니는 노선인데, 같은 순번의 정류장이 두 도시 데이터에서 서로 다른 곳으로 적힌 곳.
+/// 각 데이터에는 그 도시 회사의 버스만 나오므로, 이 노선만은 양쪽에 물어야 두 회사 버스가 다 보인다.
+/// 정류장 번호가 달라서(2357, 2356번) 정류장을 통째로 묶지는 않는다.
+/// 900·910번의 모든 정류장 가운데 종점인 종합터미널 한 곳뿐이다 (2026-12-27, server/check-shared-routes.mjs).
+const _split = [
+  (
+    asan: StopRef(
+        cityCode: '34040', nodeId: 'ASB285010125', nodeNo: '2357', name: '종합터미널', lat: 36.81872, lng: 127.15602),
+    cheonan: StopRef(
+        cityCode: '34010', nodeId: 'CAB285010014', nodeNo: '2356', name: '종합터미널', lat: 36.818752, lng: 127.156668),
+    routes: {'285000245', '285000249'},
+  ),
+];
+
+/// 정류장 화면에 보여줄 도착 정보를 물어볼 곳. [only]가 있으면 그 노선([sharedRouteId])만 보여준다.
+List<({StopRef stop, Set<String>? only})> arrivalSources(MergedStop stop) {
+  final has = {for (final m in stop.members) m.nodeId};
+  return [
+    for (final m in stop.members) (stop: m, only: null),
+    for (final s in _split)
+      if (has.contains(s.asan.nodeId) != has.contains(s.cheonan.nodeId))
+        (stop: has.contains(s.asan.nodeId) ? s.cheonan : s.asan, only: s.routes),
+  ];
+}
+
 /// 통합 정류장에 대해 지금 알고 있는 도착 정보. 아는 게 없으면 null.
-/// [age]는 도시별 정보 가운데 가장 오래된 것의 나이, [cities]는 정보가 있는 도시.
-({List<RouteArrivals> list, Duration age, Set<String> cities})? knownArrivals(MergedStop stop) {
-  final byCity = {for (final m in stop.members) m.cityCode: ?ArrivalCache.get(m)};
-  if (byCity.isEmpty) return null;
-  final known = byCity.values;
+/// [age]는 정보 가운데 가장 오래된 것의 나이, [stops]는 정보가 있는 정류장([StopRef.key]).
+({List<RouteArrivals> list, Duration age, Set<String> stops})? knownArrivals(MergedStop stop) {
+  final known = [
+    for (final s in arrivalSources(stop))
+      if (ArrivalCache.get(s.stop) case final snapshot?) (source: s, snapshot: snapshot)
+  ];
+  if (known.isEmpty) return null;
   return (
-    list: groupArrivals(known.expand((s) => s.arrivals)),
-    age: known.map((s) => s.age).reduce((a, b) => a > b ? a : b),
-    cities: byCity.keys.toSet(),
+    list: groupArrivals([
+      for (final k in known)
+        for (final a in k.snapshot.arrivals)
+          if (k.source.only?.contains(sharedRouteId(a.routeId)) ?? true) a
+    ]),
+    age: known.map((k) => k.snapshot.age).reduce((a, b) => a > b ? a : b),
+    stops: {for (final k in known) k.source.stop.key},
   );
 }
 
@@ -117,7 +153,7 @@ final _inFlight = <String, Future<void>>{};
 /// 곧 열 것 같은 정류장(검색 결과 맨 위, 가장 가까운 곳)을 미리 받아 둔다.
 /// 누르면 [ArrivalCache]에서 바로 보인다.
 void prefetchArrivals(TagoClient api, Iterable<MergedStop> stops) {
-  for (final m in stops.expand((s) => s.members)) {
+  for (final m in stops.expand(arrivalSources).map((s) => s.stop)) {
     if (ArrivalCache.get(m) != null) continue;
     StopRoutesCache.load(api, m).ignore();
     refreshStopArrivals(api, m).ignore(); // 실패하면 열 때 다시 받는다

@@ -60,12 +60,14 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   void _onFavChanged() {
     setState(() {});
     // 새로 넣은 정류장만 받는다
-    _fetch(favorites.stops.expand((s) => s.members).where((m) => ArrivalCache.get(m) == null));
+    _fetch(_sources.where((m) => ArrivalCache.get(m) == null));
   }
+
+  Iterable<StopRef> get _sources => favorites.stops.expand(arrivalSources).map((s) => s.stop);
 
   Future<void> _refresh() {
     _elapsed = 0;
-    return _fetch(favorites.stops.expand((s) => s.members));
+    return _fetch(_sources);
   }
 
   Future<void> _fetch(Iterable<StopRef> members) async {
@@ -136,8 +138,11 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   Widget _stopCard(MergedStop s) {
     final known = knownArrivals(s);
     final list = known?.list;
-    // 아직 정보가 없는 도시. 한쪽만 받았을 때 "오는 버스가 없다"고 하지 않는다
-    final missing = s.members.where((m) => !(known?.cities.contains(m.cityCode) ?? false)).toList();
+    // 아직 정보가 없는 곳. 한쪽만 받았을 때 "오는 버스가 없다"고 하지 않는다
+    final missing = [
+      for (final a in arrivalSources(s))
+        if (!(known?.stops.contains(a.stop.key) ?? false)) a.stop
+    ];
     final failed = missing.where(_failed.contains).toList();
     Widget body;
     if ((list == null || list.isEmpty) && missing.length > failed.length) {
@@ -190,10 +195,10 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
               alignment: Alignment.centerRight,
               child: Text('외 ${list.length - 4}개 노선', style: const TextStyle(fontSize: 12, color: Colors.grey)),
             ),
-          for (final m in failed)
+          for (final city in {for (final m in failed) m.cityCode})
             Align(
               alignment: Alignment.centerLeft,
-              child: Text('${City.nameOf(m.cityCode)} 버스 정보는 불러오지 못했어요',
+              child: Text('${City.nameOf(city)} 버스 정보는 불러오지 못했어요',
                   style: const TextStyle(fontSize: 12, color: Colors.grey)),
             ),
         ]),
