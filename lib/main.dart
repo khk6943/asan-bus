@@ -136,11 +136,15 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     ];
     return Scaffold(
       appBar: AppBar(
-        title: const Row(children: [
-          Icon(Icons.directions_bus_filled),
-          SizedBox(width: 8),
-          Text('아산·천안 버스', style: TextStyle(fontWeight: FontWeight.bold)),
-        ]),
+        // 글자를 크게 쓰는 폰에서도 잘리지 않게 줄인다
+        title: const FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(children: [
+            Icon(Icons.directions_bus_filled),
+            SizedBox(width: 8),
+            Text('아산·천안 버스', style: TextStyle(fontWeight: FontWeight.bold)),
+          ]),
+        ),
         actions: [
           IconButton(tooltip: '설정', icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
         ],
@@ -151,12 +155,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             TabBar(
               controller: _tabs,
               tabs: const [
-                Tab(height: 46, child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.star_rounded, size: 18), SizedBox(width: 4), Text('즐겨찾기')])),
-                Tab(height: 46, child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.near_me, size: 18), SizedBox(width: 4), Text('내 주변')])),
-                Tab(height: 46, child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.map, size: 18), SizedBox(width: 4), Text('지도')])),
+                _TabLabel(Icons.star_rounded, '즐겨찾기'),
+                _TabLabel(Icons.near_me, '내 주변'),
+                _TabLabel(Icons.map, '지도'),
               ],
             ),
           ]),
@@ -170,4 +171,19 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       ),
     );
   }
+}
+
+class _TabLabel extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _TabLabel(this.icon, this.text);
+
+  @override
+  Widget build(BuildContext context) => Tab(
+        height: 46,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(children: [Icon(icon, size: 18), const SizedBox(width: 4), Text(text)]),
+        ),
+      );
 }

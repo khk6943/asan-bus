@@ -33,6 +33,9 @@ void main() {
     expect(t.justLeft(DateTime.utc(2026, 12, 22, 8, 0), holidays), '07:35');
     expect(t.justLeft(DateTime.utc(2026, 12, 25, 8, 0), holidays), isNull);
     expect(t.justLeft(DateTime.utc(2026, 12, 22, 9, 30), holidays), isNull);
+    const night = Timetable(routeId: 'R', start: '', checked: '', times: ['00:20', '23:35']); // 심야 버스
+    expect(night.justLeft(DateTime.utc(2026, 12, 23, 0, 10), holidays), '23:35');
+    expect(night.justLeft(DateTime.utc(2026, 12, 23, 0, 30), holidays), '00:20');
   });
 
   test('달리는 버스가 있을 만한지: 떠난 지 2시간 반까지', () {

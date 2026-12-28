@@ -287,11 +287,17 @@ class Timetable {
     return null;
   }
 
-  /// 최근 [within]분 안에 떠난 시각. 아직 도착 정보에 안 잡힌 버스가 있을 수 있다.
+  /// 최근 [within]분 안에 떠난 시각. 아직 도착 정보에 안 잡힌 버스가 있을 수 있다. 자정 전에 떠난 심야 버스도 본다.
   String? justLeft(DateTime now, Set<String> holidays, {int within = 60}) {
-    int min(String t) => int.parse(t.substring(0, 2)) * 60 + int.parse(t.substring(3));
-    final at = min(_hm(now));
-    return times.where((t) => min(t) < at && at - min(t) <= within && _runs(t, now, holidays)).lastOrNull;
+    final at = now.hour * 60 + now.minute;
+    int ago(String t) => (at - int.parse(t.substring(0, 2)) * 60 - int.parse(t.substring(3))) % 1440;
+    String? latest;
+    for (final t in times) {
+      final a = ago(t);
+      if (a == 0 || a > within || latest != null && ago(latest) < a) continue;
+      if (_runs(t, now.subtract(Duration(minutes: a)), holidays)) latest = t;
+    }
+    return latest;
   }
 
   /// 기점을 떠난 버스가 아직 달리고 있을 수 있는 시간(분). 서버의 MAX_TRIP_MIN과 같다.

@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { SharedCache, type Result } from './cache.ts';
 import { CITIES, KINDS, pick, type Kind } from './kinds.ts';
 import { type Vanished, dropPassed, markNoTime, markSince, nearRoutes, oddRoutes, unlistedBuses, trackVanished, withoutSince } from './passed.ts';
+import { Pacer } from './pace.ts';
 import { privacyPage } from './privacy.ts';
 import { TagoError, buildUrl, fetchItems, parseItems, type Item } from './tago.ts';
 import { RouteIndex } from './route-index.ts';
@@ -28,6 +29,8 @@ const FAR_BUDGET = 7500;
 /** 정류장 하나에 답하면서 위치를 물을 먼 노선 수, 동시에 묻는 수 (한꺼번에 많이 물으면 TAGO가 거절한다) */
 const MAX_FAR_ROUTES = 12;
 const AT_ONCE = 4;
+/** 버스 위치는 정류장 하나에 많게는 수십 번 묻는다. 여러 사람이 함께 열어도 1초에 10번쯤만 묻게 띄운다. */
+const LOCATION_GAP_MS = 100;
 /** 도착 정보에 없는 노선의 버스를 위치에서 찾는 것은 하루 사용량이 이만큼일 때까지 */
 const UNLISTED_BUDGET = 6500;
 /** 버스 위치를 이만큼만 기다린다. 늦으면 도착 정보를 그대로 준다. */
@@ -67,6 +70,10 @@ export class BusHub extends DurableObject<Env> {
   private urgentLoads = 0;
   /** 정류장마다 버스 위치를 묻는 중인 일 */
   private asking = new Map<string, Promise<void>>();
+  /** API마다 묻는 속도 */
+  private pacers: Record<Kind['api'], Pacer> = {
+    arrival: new Pacer(0), route: new Pacer(0), location: new Pacer(LOCATION_GAP_MS), stop: new Pacer(0),
+  };
   /** 노선마다 위치에서 사라진 버스. 잊어버려도 버스를 빼지 않을 뿐이라 저장하지 않는다. */
   private vanished = new Map<string, Vanished[]>();
 
@@ -128,6 +135,7 @@ export class BusHub extends DurableObject<Env> {
       if (cold) this.urgentLoads++;
       const items = await fetchItems(buildUrl(kind.path, params, apiKey), {
         fetch: (url, init) => fetch(url, init),
+        pacer: this.pacers[kind.api],
         spend: (extra) => this.spend(kind.api, extra ? RETRY_BUDGET : DAILY_BUDGET),
         // 전체 목록은 커서 오래 걸린다. 중복 요청 없이 기다린다.
         // 보여줄 게 없어 사용자가 기다릴 때는 더 일찍, 더 여러 번 묻는다.
@@ -307,6 +315,8 @@ export class BusHub extends DurableObject<Env> {
 
   /** 한 노선의 버스 위치와 정류장 목록을 받아 둔다. 실패해도 넘어간다. */
   private async locate({ route, age }: Verify, city: string, apiKey: string): Promise<void> {
+    // 너무 많이 물어 쉬는 동안에는 노선 화면이 물을 몫만 남긴다. 도착 정보는 그대로 보여준다.
+    if (this.pacers.location.resting) return;
     await Promise.all([
       this.load('buses', city, route, true, apiKey, age),
       this.load('route-stops', city, route, false, apiKey),

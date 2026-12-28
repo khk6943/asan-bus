@@ -1,18 +1,26 @@
 /** 국토교통부 TAGO 버스 API 호출. */
 
+import type { Pacer } from './pace.ts';
+
 export type Item = Record<string, unknown>;
 
 export class TagoError extends Error {
   /** 키 오류·사용량 초과처럼 다시 시도해도 소용없는 오류 */
   readonly fatal: boolean;
-  constructor(message: string, fatal = false) {
+  /** 1초에 너무 많이 물어서 거절당했는지 */
+  readonly tooFast: boolean;
+  constructor(message: string, fatal = false, tooFast = false) {
     super(message);
     this.fatal = fatal;
+    this.tooFast = tooFast;
   }
 }
 
 /** 한도 초과(22), 키 오류(30, 31, 32) */
 const FATAL_CODES = ['22', '30', '31', '32'];
+
+/** 1초에 물을 수 있는 횟수 초과 */
+const TOO_FAST_CODE = '23';
 
 const BASE = 'https://apis.data.go.kr/1613000';
 
@@ -40,13 +48,13 @@ export function parseItems(text: string): Item[] {
   }
   const code = decoded?.OpenAPI_ServiceResponse?.cmmMsgHeader?.returnReasonCode;
   if (code !== undefined) {
-    throw new TagoError(`API 오류 ${code}`, FATAL_CODES.includes(String(code)));
+    throw new TagoError(`API 오류 ${code}`, FATAL_CODES.includes(String(code)), String(code) === TOO_FAST_CODE);
   }
   const response = decoded?.response;
   if (!response) throw new TagoError('응답 형식이 다름');
   const resultCode = response.header?.resultCode;
   if (resultCode !== undefined && String(resultCode) !== '00') {
-    throw new TagoError(`API 오류 ${resultCode}`, FATAL_CODES.includes(String(resultCode)));
+    throw new TagoError(`API 오류 ${resultCode}`, FATAL_CODES.includes(String(resultCode)), String(resultCode) === TOO_FAST_CODE);
   }
   const item = response.body?.items?.item;
   if (Array.isArray(item)) return item;
@@ -60,6 +68,8 @@ export interface FetchOptions {
    * extra: 첫 요청이 아니라 다시 묻거나 겹쳐 묻는 것
    */
   spend: (extra: boolean) => boolean;
+  /** 요청 사이를 띄우고, 너무 많이 물었다고 하면 쉬게 한다 */
+  pacer?: Pacer;
   timeoutMs?: number;
   /** 답이 늦으면 같은 요청을 하나 더 보내는 시점 */
   hedgeMs?: number[];
@@ -105,14 +115,19 @@ export function fetchItems(url: string, opts: FetchOptions): Promise<Item[]> {
       const n = ++started;
       const controller = new AbortController();
       controllers.add(controller);
-      const timeout = setTimeout(() => controller.abort(), timeoutMs);
-      timers.push(timeout);
+      let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
+        await opts.pacer?.turn();
+        if (done) return;
+        timeout = setTimeout(() => controller.abort(), timeoutMs);
+        timers.push(timeout);
         const res = await opts.fetch(url, { signal: controller.signal });
         const items = parseItems(await res.text());
+        opts.pacer?.accepted();
         finish(() => resolve(items));
       } catch (e) {
         controllers.delete(controller);
+        if (e instanceof TagoError && e.tooFast) opts.pacer?.refused();
         if (done) return;
         if (e instanceof TagoError && e.fatal) finish(() => reject(e));
         else {
@@ -122,7 +137,7 @@ export function fetchItems(url: string, opts: FetchOptions): Promise<Item[]> {
           else if (controllers.size === 0) finish(() => reject(lastError));
         }
       } finally {
-        clearTimeout(timeout);
+        if (timeout) clearTimeout(timeout);
       }
     };
 

@@ -73,14 +73,14 @@ class _NearbyScreenState extends State<NearbyScreen> {
     if (widget.active && isBeingViewed(context)) _locateAndLoad(auto: true);
   }
 
-  /// [auto]: 사용자가 누르지 않았는데 다시 찾는 것. 권한을 묻지 않고, 사용자가 옮겨 둔 지도는 그대로 둔다.
+  /// [auto]: 사용자가 누르지 않았는데 다시 찾는 것. 권한을 묻지 않고, 사용자가 옮기거나 정류장을 골라 둔 지도는 그대로 둔다.
   Future<void> _locateAndLoad({bool auto = false}) async {
     if (_locating) return;
     setState(() => _locating = true);
     final (position: pos, :problem) = await findMyLocation(ask: !auto);
     if (!mounted) return;
     _locatedAt = DateTime.now();
-    final keepMap = auto && _panned;
+    final keepMap = auto && widget.mapOnly && (_panned || _selected != null);
     setState(() {
       _locating = false;
       if (pos != null) _me = LatLng(pos.latitude, pos.longitude);

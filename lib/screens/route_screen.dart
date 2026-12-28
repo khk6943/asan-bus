@@ -267,8 +267,12 @@ class _RouteScreenState extends State<RouteScreen> {
               icon: const Icon(Icons.my_location),
               label: const Text('내 위치로'),
             ),
-      body: Column(children: [
-        _header(),
+      // 글자를 아주 크게 쓰는 작은 폰에서는 위쪽 정보를 밀어서 보고, 목록 자리를 남긴다
+      body: LayoutBuilder(builder: (_, body) => Column(children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: body.maxHeight * 0.5),
+          child: SingleChildScrollView(child: _header()),
+        ),
         RefreshStrip(
           left: '경유 정류장 ${_stops?.length ?? '-'}',
           right: _busesKnown ? _busCount : '버스 위치 확인 중',
@@ -298,7 +302,7 @@ class _RouteScreenState extends State<RouteScreen> {
             ]),
           ),
         ),
-      ]),
+      ])),
     );
   }
 
